@@ -1,6 +1,10 @@
 #ifndef RAYNODE_H
 #define RAYNODE_H
 
+// defines <<<
+#define RN_NO_ID 0
+// >>>
+
 // enums <<<
 typedef enum {
    RN_PIN_INPUT,
@@ -27,6 +31,12 @@ typedef enum {
 
 // typedefs <<<
 typedef int RN_Id;
+typedef unsigned char RN_Bool;
+// >>>
+
+// const <<<
+extern RN_Bool RN_True;
+extern RN_Bool RN_False;
 // >>>
 
 // structs <<<
@@ -36,7 +46,7 @@ typedef struct {
    RN_PinDirection  direction;
    RN_PinType       type;
    int              node_id;     // owner
-   int              link_id;     // -1 if unconnected (or allow multi later)
+   int              link_id;     // RN_NO_ID if unconnected (or allow multi later)
    float            x, y;        // pin position local to node
 } RN_Pin;
 

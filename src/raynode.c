@@ -4,6 +4,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+// const <<<
+RN_Bool RN_True  = 1u;
+RN_Bool RN_False = 0u;
+// >>>
+
+// structs <<<
+typedef struct {
+    RN_Id *ids;
+    int    count;
+} RN_Selection;
+// >>>
+
 // private function prototypes <<<
 static inline RN_Id rn_next_id(RN_Graph *g);
 
@@ -11,13 +23,16 @@ static RN_Node *    rn_graph_find_node(RN_Graph *g, RN_Id node_id);
 static RN_Pin  *    rn_graph_find_pin (RN_Graph *g, RN_Id pin_id );
 static RN_Link *    rn_graph_find_link(RN_Graph *g, RN_Id link_id);
 static RN_Id        rn_graph_link_pins(RN_Graph *g, RN_Id from_pin, RN_Id to_pin);
+static RN_Bool      rn_graph_can_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id);
 
 static int          rn_node_count_pins(RN_Graph *g, RN_Node *n, RN_PinDirection dir);
 static void         rn_node_draw(RN_Graph *g, RN_Node *n);
 static void         rn_node_draw_pins(RN_Graph *g, RN_Node *n);
+static RN_Id        rn_node_at_pos(RN_Graph *g, float x, float y);
+static RN_Id        rn_pin_at_pos(RN_Graph *g, float x, float y, float radius);
 
 static Vector2      rn_pin_calc_world_pos(RN_Graph *g, RN_Pin *p);
-static int          rn_pin_is_type_compatible(RN_PinType a, RN_PinType b);
+static RN_Bool      rn_pin_is_type_compatible(RN_PinType a, RN_PinType b);
 
 static void         rn_link_draw(RN_Graph *g, RN_Link *l);
 // >>>
@@ -65,37 +80,37 @@ static RN_Id rn_graph_link_pins(RN_Graph *g, RN_Id from_pin, RN_Id to_pin) // <<
    return l->id;
 } // >>>
 
-static int rn_graph_can_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
+static RN_Bool rn_graph_can_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
 {
    RN_Pin *from = rn_graph_find_pin(g, from_pin_id);
    RN_Pin *to   = rn_graph_find_pin(g, to_pin_id);
 
    if (!from || !to)
    {
-      return 0;
+      return RN_False;
    }
 
    if (from->direction != RN_PIN_OUTPUT)
    {
-      return 0;
+      return RN_False;
    }
 
    if (to->direction != RN_PIN_INPUT)
    {
-      return 0;
+      return RN_False;
    }
 
    if (!rn_pin_is_type_compatible(from->type, to->type))
    {
-      return 0;
+      return RN_False;
    }
 
-   if (to->link_id != -1)
+   if (to->link_id != -1) // ???
    {
-      return 0;
+      return RN_False;
    }
 
-   return 1;
+   return RN_True;
 } // >>>
 
 static Vector2 rn_pin_calc_world_pos(RN_Graph *g, RN_Pin *p) // <<<
@@ -166,13 +181,16 @@ static RN_Link *rn_graph_find_link(RN_Graph *g, RN_Id link_id) // <<<
 
 static void rn_node_draw(RN_Graph *g, RN_Node *n) // <<<
 {
-   DrawRectangle(n->x, n->y, n->width, n->height, DARKGRAY);
+   DrawRectangle(n->x, n->y, n->width, n->height, LIGHTGRAY);
    DrawRectangleLines(n->x, n->y, n->width, n->height, RAYWHITE);
-   DrawText(n->label, n->x + 8, n->y + 6, 14, RAYWHITE);
+   DrawText(n->label, n->x + 8, n->y + 6, 14, DARKGRAY);
 } // >>>
 
 static void rn_node_draw_pins(RN_Graph *g, RN_Node *n) // <<<
 {
+   Vector2 pos;
+   Color   c;
+
    for (int i = 0; i < g->pin_count; i++)
    {
       RN_Pin *p = &g->pins[i];
@@ -181,9 +199,9 @@ static void rn_node_draw_pins(RN_Graph *g, RN_Node *n) // <<<
          continue;
       }
 
-      Vector2 pos = rn_pin_calc_world_pos(g, p);
+      pos = rn_pin_calc_world_pos(g, p);
 
-      Color c = (p->direction == RN_PIN_INPUT) ? SKYBLUE : ORANGE;
+      c = (p->direction == RN_PIN_INPUT) ? SKYBLUE : ORANGE;
 
       DrawCircleV(pos, 5, c);
    }
@@ -205,18 +223,58 @@ static void rn_link_draw(RN_Graph *g, RN_Link *l) // <<<
    DrawLineBezier(a, b, 2.0f, RAYWHITE);
 } // >>>
 
-static int rn_pin_is_type_compatible(RN_PinType a, RN_PinType b) // <<<
+static RN_Bool rn_pin_is_type_compatible(RN_PinType a, RN_PinType b) // <<<
 {
-   if (a == RN_PIN_ANY || b == RN_PIN_ANY)
+   if ((a == RN_PIN_ANY) || (b == RN_PIN_ANY))
    {
-      return 1;
+      return RN_True;
    }
 
    return a == b;
 } // >>>
-// >>>
 
-// public functions <<<
+static RN_Id rn_node_at_pos(RN_Graph *g, float x, float y) // <<<
+{
+   RN_Node *n;
+
+   // iterate back to front so later nodes are "on top"
+   for (int i = g->node_count - 1; i >= 0; i--)
+   {
+      n = &g->nodes[i];
+
+      if ((x >= n->x) && (x <= (n->x + n->width)) && (y >= n->y) && (y <= (n->y + n->height)))
+      {
+         return n->id;
+      }
+   }
+   return RN_NO_ID;
+} // >>>
+
+static RN_Id rn_pin_at_pos(RN_Graph *g, float x, float y, float radius) // <<<
+{
+   Vector2 pos;
+   RN_Pin *p;
+   float   dx;
+   float   dy;
+   float   r2 = radius * radius;
+
+   for (int i = 0; i < g->pin_count; i++)
+   {
+      p   = &g->pins[i];
+      pos = rn_pin_calc_world_pos(g, p);
+      dx  = x - pos.x;
+      dy  = y - pos.y;
+
+      if (dx*dx + dy*dy <= r2)
+      {
+         return p->id;
+      }
+   }
+   return RN_NO_ID;
+} // >>>
+  // >>>
+
+  // public functions <<<
 RN_Graph *rn_graph_new(void) // <<<
 {
    RN_Graph *g = malloc(sizeof *g);
@@ -271,7 +329,7 @@ RN_Id rn_node_add_pin(RN_Graph *g, RN_Id node_id, const char *name, RN_PinDirect
    p->direction = dir;
    p->type      = type;
    p->node_id   = n->id;
-   p->link_id   = -1;
+   p->link_id   = -1; // ???
 
    // Optional: auto-layout later
    p->x = 0;
@@ -287,7 +345,7 @@ RN_Id rn_graph_add_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
 {
    if (!rn_graph_can_link(g, from_pin_id, to_pin_id))
    {
-      return -1;
+      return RN_NO_ID;
    }
 
    return rn_graph_link_pins(g, from_pin_id, to_pin_id);
@@ -339,6 +397,6 @@ void rn_node_get_pos(RN_Graph *g, RN_Id node_id, float *x, float *y) // <<<
       *y = n->y;
    }
 } // >>>
-// >>>
+  // >>>
 
-// vim: fdm=marker fmr=<<<,>>>
+  // vim: fdm=marker fmr=<<<,>>>
