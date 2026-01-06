@@ -19,9 +19,9 @@ typedef struct {
 // private function prototypes <<<
 static inline RN_Id rn_next_id(RN_Graph *g);
 
-static RN_Node *    rn_graph_find_node(RN_Graph *g, RN_Id node_id);
-static RN_Pin  *    rn_graph_find_pin (RN_Graph *g, RN_Id pin_id );
-static RN_Link *    rn_graph_find_link(RN_Graph *g, RN_Id link_id);
+static RN_Node *    rn_graph_get_node(RN_Graph *g, RN_Id node_id);
+static RN_Pin  *    rn_graph_get_pin (RN_Graph *g, RN_Id pin_id );
+static RN_Link *    rn_graph_get_link(RN_Graph *g, RN_Id link_id);
 static RN_Id        rn_graph_link_pins(RN_Graph *g, RN_Id from_pin, RN_Id to_pin);
 static RN_Bool      rn_graph_can_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id);
 
@@ -82,8 +82,8 @@ static RN_Id rn_graph_link_pins(RN_Graph *g, RN_Id from_pin, RN_Id to_pin) // <<
 
 static RN_Bool rn_graph_can_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
 {
-   RN_Pin *from = rn_graph_find_pin(g, from_pin_id);
-   RN_Pin *to   = rn_graph_find_pin(g, to_pin_id);
+   RN_Pin *from = rn_graph_get_pin(g, from_pin_id);
+   RN_Pin *to   = rn_graph_get_pin(g, to_pin_id);
 
    if (!from || !to)
    {
@@ -115,7 +115,7 @@ static RN_Bool rn_graph_can_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id
 
 static Vector2 rn_pin_calc_world_pos(RN_Graph *g, RN_Pin *p) // <<<
 {
-   RN_Node *n = rn_graph_find_node(g, p->node_id);
+   RN_Node *n = rn_graph_get_node(g, p->node_id);
 
    int index = 0;
    int total = 0;
@@ -143,7 +143,7 @@ static Vector2 rn_pin_calc_world_pos(RN_Graph *g, RN_Pin *p) // <<<
    return (Vector2){ x, y };
 } // >>>
 
-static RN_Node *rn_graph_find_node(RN_Graph *g, RN_Id node_id) // <<<
+static RN_Node *rn_graph_get_node(RN_Graph *g, RN_Id node_id) // <<<
 {
    for (int i = 0; i < g->node_count; i++)
    {
@@ -155,7 +155,7 @@ static RN_Node *rn_graph_find_node(RN_Graph *g, RN_Id node_id) // <<<
    return NULL;
 } // >>>
 
-static RN_Pin *rn_graph_find_pin(RN_Graph *g, RN_Id pin_id) // <<<
+static RN_Pin *rn_graph_get_pin(RN_Graph *g, RN_Id pin_id) // <<<
 {
    for (int i = 0; i < g->pin_count; i++)
    {
@@ -167,7 +167,7 @@ static RN_Pin *rn_graph_find_pin(RN_Graph *g, RN_Id pin_id) // <<<
    return NULL;
 } // >>>
 
-static RN_Link *rn_graph_find_link(RN_Graph *g, RN_Id link_id) // <<<
+static RN_Link *rn_graph_get_link(RN_Graph *g, RN_Id link_id) // <<<
 {
    for (int i = 0; i < g->link_count; i++)
    {
@@ -181,8 +181,13 @@ static RN_Link *rn_graph_find_link(RN_Graph *g, RN_Id link_id) // <<<
 
 static void rn_node_draw(RN_Graph *g, RN_Node *n) // <<<
 {
-   DrawRectangle(n->x, n->y, n->width, n->height, LIGHTGRAY);
-   DrawRectangleLines(n->x, n->y, n->width, n->height, RAYWHITE);
+   Rectangle node_rec = { n->x, n->y, n->width, n->height };
+   float roundness = 0.1; // make part of style config
+   int   segments  = 6   ; // make part of style config
+
+   DrawRectangleRounded     (node_rec, roundness, segments, LIGHTGRAY);
+   DrawRectangleRoundedLines(node_rec, roundness, segments, RAYWHITE );
+
    DrawText(n->label, n->x + 8, n->y + 6, 14, DARKGRAY);
 } // >>>
 
@@ -209,8 +214,8 @@ static void rn_node_draw_pins(RN_Graph *g, RN_Node *n) // <<<
 
 static void rn_link_draw(RN_Graph *g, RN_Link *l) // <<<
 {
-   RN_Pin *from = rn_graph_find_pin(g, l->from_pin);
-   RN_Pin *to   = rn_graph_find_pin(g, l->to_pin);
+   RN_Pin *from = rn_graph_get_pin(g, l->from_pin);
+   RN_Pin *to   = rn_graph_get_pin(g, l->to_pin);
 
    if (!from || !to)
    {
@@ -272,9 +277,9 @@ static RN_Id rn_pin_at_pos(RN_Graph *g, float x, float y, float radius) // <<<
    }
    return RN_NO_ID;
 } // >>>
-  // >>>
+// >>>
 
-  // public functions <<<
+// public functions <<<
 RN_Graph *rn_graph_new(void) // <<<
 {
    RN_Graph *g = malloc(sizeof *g);
@@ -321,7 +326,7 @@ RN_Id rn_node_add_pin(RN_Graph *g, RN_Id node_id, const char *name, RN_PinDirect
 
    RN_Pin *p = &g->pins[g->pin_count++];
 
-   RN_Node *n = rn_graph_find_node(g, node_id);
+   RN_Node *n = rn_graph_get_node(g, node_id);
 
    memset(p, 0, sizeof(*p));
    p->id        = rn_next_id(g);
@@ -367,7 +372,7 @@ void rn_graph_draw(RN_Graph *g) // <<<
 
 void rn_node_set_pos(RN_Graph *g, RN_Id node_id, float x, float y) // <<<
 {
-   RN_Node *n = rn_graph_find_node(g, node_id);
+   RN_Node *n = rn_graph_get_node(g, node_id);
 
    if (!n)
    {
@@ -380,7 +385,7 @@ void rn_node_set_pos(RN_Graph *g, RN_Id node_id, float x, float y) // <<<
 
 void rn_node_get_pos(RN_Graph *g, RN_Id node_id, float *x, float *y) // <<<
 {
-   RN_Node *n = rn_graph_find_node(g, node_id);
+   RN_Node *n = rn_graph_get_node(g, node_id);
 
    if (!n)
    {
@@ -397,6 +402,38 @@ void rn_node_get_pos(RN_Graph *g, RN_Id node_id, float *x, float *y) // <<<
       *y = n->y;
    }
 } // >>>
-  // >>>
 
-  // vim: fdm=marker fmr=<<<,>>>
+void rn_graph_handle_mouse(RN_Graph *g) // <<<
+{
+   Vector2 mouse_pos;
+   RN_Id   id;
+   RN_Node *node;
+
+   if ( IsMouseButtonDown(MOUSE_LEFT_BUTTON) )
+   {
+      SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+      mouse_pos = GetMousePosition();
+      id = rn_node_at_pos(g, mouse_pos.x, mouse_pos.y);
+      if (id != RN_NO_ID)
+      {
+         node = rn_graph_get_node(g, id);
+         printf("name=%s, id=%d, x=%f, y=%f\n", node->type, node->id, node->x, node->y);
+      }
+   }
+
+   if ( IsMouseButtonReleased(MOUSE_LEFT_BUTTON) )
+   {
+      SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+   }
+} // >>>
+
+void rn_graph_handle_keyboard(RN_Graph *g) // <<<
+{
+   if (IsKeyPressed(KEY_F))
+   {
+      ToggleFullscreen();
+   }
+} // >>>
+// >>>
+
+// vim: fdm=marker fmr=<<<,>>>

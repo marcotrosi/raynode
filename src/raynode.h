@@ -102,6 +102,9 @@ extern void       rn_graph_draw(RN_Graph *g);
 extern RN_Id      rn_node_add_pin(RN_Graph *g, RN_Id node_id, const char *name, RN_PinDirection dir, RN_PinType type);
 extern void       rn_node_set_pos(RN_Graph *g, RN_Id n, float  x, float  y);
 extern void       rn_node_get_pos(RN_Graph *g, RN_Id n, float *x, float *y);
+
+extern void       rn_graph_handle_mouse(RN_Graph *g);
+extern void       rn_graph_handle_keyboard(RN_Graph *g);
 // >>>
 
 #endif // RAYNODE_H

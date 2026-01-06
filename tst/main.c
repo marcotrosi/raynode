@@ -21,6 +21,9 @@ int main(void)
 
    while(!WindowShouldClose())
    {
+      rn_graph_handle_mouse(g);
+      rn_graph_handle_keyboard(g);
+
       BeginDrawing();
       ClearBackground(DARKGRAY);
       rn_graph_draw(g);
