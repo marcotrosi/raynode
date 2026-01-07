@@ -148,7 +148,9 @@ extern void           rn_graph_free(RN_GraphData *data);
 
 extern RN_Id  rn_graph_add_node(RN_GraphData *data, const char *type, const char *label);
 extern RN_Id  rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
+
 extern void   rn_graph_draw(RN_GraphData *data);
+extern void   rn_view_draw(RN_GraphView *view, RN_GraphData *data);
 extern void   rn_ui_draw(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
 
 extern RN_Id  rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *name, RN_PinDirection dir, RN_PinType type);

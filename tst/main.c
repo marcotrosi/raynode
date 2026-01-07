@@ -14,12 +14,18 @@ int main(void)
    RN_GraphView *gv = rn_view_new();
    RN_UIContext *ui = rn_ui_new();
 
-   RN_Id blur  = rn_graph_add_node(gd, "Blur", "Blur"); rn_node_set_pos(gd, blur, (Vector2){100, 100});
-   RN_Id in    = rn_node_add_pin(gd, blur, "image", RN_PIN_INPUT, RN_PIN_IMAGE);
-   RN_Id out   = rn_node_add_pin(gd, blur, "image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
-   RN_Id save  = rn_graph_add_node(gd, "Save", "Save PNG"); rn_node_set_pos(gd, save, (Vector2){400, 200});
+   RN_Id load  = rn_graph_add_node(gd, "Load", "Load Image"); rn_node_set_pos(gd, load, (Vector2){100, 100});
+   RN_Id lout  = rn_node_add_pin(gd, load, "Image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
+
+   RN_Id blur  = rn_graph_add_node(gd, "Blur", "Blur"); rn_node_set_pos(gd, blur, (Vector2){400, 150});
+   RN_Id bin   = rn_node_add_pin(gd, blur, "Image", RN_PIN_INPUT, RN_PIN_IMAGE);
+   RN_Id bout  = rn_node_add_pin(gd, blur, "Image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
+
+   RN_Id save  = rn_graph_add_node(gd, "Save", "Save PNG"); rn_node_set_pos(gd, save, (Vector2){600, 200});
    RN_Id sin   = rn_node_add_pin(gd, save, "image", RN_PIN_INPUT, RN_PIN_IMAGE);
-   /* RN_Id link  = rn_graph_add_link(gd, out, sin); */
+
+   (void)rn_graph_add_link(gd, lout, bin);
+   (void)rn_graph_add_link(gd, bout, sin);
    //--------------------------------------------------------------------------------------
 
    while(!WindowShouldClose())
@@ -30,6 +36,7 @@ int main(void)
          ClearBackground(DARKGRAY);
          BeginMode2D((Camera2D){.offset=gv->pan, .zoom=gv->zoom});
             rn_graph_draw(gd);
+            rn_view_draw(gv, gd);
             rn_ui_draw(ui, gv, gd);
          EndMode2D();
       EndDrawing();

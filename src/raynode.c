@@ -29,6 +29,7 @@ static void         rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphVie
 static int          rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir);
 static void         rn_node_draw(RN_GraphData *data, RN_Node *n);
 static void         rn_node_draw_pins(RN_GraphData *data, RN_Node *n);
+static void         rn_node_draw_highlight(RN_GraphData *data, RN_Node *n);
 static RN_Id        rn_node_at_pos(RN_GraphData *data, Vector2 pos);
 
 static Vector2      rn_pin_calc_world_pos(RN_GraphData *data, RN_Pin *p);
@@ -183,13 +184,23 @@ static RN_Link *rn_graph_get_link(RN_GraphData *data, RN_Id link_id) // <<<
 static void rn_node_draw(RN_GraphData *data, RN_Node *n) // <<<
 {
    Rectangle node_rec = { n->x, n->y, n->width, n->height };
-   float roundness = 0.1; // make part of style config
-   int   segments  = 6   ; // make part of style config
+   float roundness = 0.1;
+   int   segments  = 6  ;
 
    DrawRectangleRounded     (node_rec, roundness, segments, LIGHTGRAY);
    DrawRectangleRoundedLines(node_rec, roundness, segments, RAYWHITE );
 
    DrawText(n->label, n->x + 8, n->y + 6, 14, DARKGRAY);
+} // >>>
+
+static void rn_node_draw_highlight(RN_GraphData *data, RN_Node *n) // <<<
+{
+   Rectangle node_rec = { n->x-1, n->y-1, n->width+2, n->height+2 };
+   float roundness = 0.1;
+   float thickness = 2.0;
+   int   segments  = 6  ;
+
+   DrawRectangleRoundedLinesEx(node_rec, roundness, segments, thickness, GOLD);
 } // >>>
 
 static void rn_node_draw_pins(RN_GraphData *data, RN_Node *n) // <<<
@@ -537,6 +548,18 @@ void rn_graph_draw(RN_GraphData *data) // <<<
    }
 } // >>>
 
+void rn_view_draw(RN_GraphView *view, RN_GraphData *data) // <<<
+{
+   if (view->selection_count > 0)
+   {
+      for (int i = 0; i < view->selection_count; i++)
+      {
+         RN_Node *n = rn_graph_get_node(data, view->selection[i]);
+         rn_node_draw_highlight(data, n);
+      }
+   }
+} // >>>
+
 void rn_ui_draw(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
 {
    // Draw the connection line while dragging
@@ -548,7 +571,7 @@ void rn_ui_draw(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
          Vector2 start = rn_pin_calc_world_pos(data, p);
          Vector2 end   = rn_view_screen_to_world(view, GetMousePosition());
 
-         DrawLineBezier(start, end, 2.0f, RAYWHITE);
+         DrawLineBezier(start, end, 2.0f, GOLD);
       }
    }
 } // >>>
