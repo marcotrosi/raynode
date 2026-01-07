@@ -1,17 +1,21 @@
 #ifndef RAYNODE_H
 #define RAYNODE_H
 
+#include "raylib.h"
+
 // defines <<<
 #define RN_NO_ID 0
 // >>>
 
 // enums <<<
-typedef enum {
+typedef enum
+{
    RN_PIN_INPUT,
    RN_PIN_OUTPUT
 } RN_PinDirection;
 
-typedef enum {
+typedef enum
+{
    RN_PIN_ANY,     // for generic pipelines
    RN_PIN_IMAGE,
    RN_PIN_AUDIO,
@@ -20,27 +24,38 @@ typedef enum {
    RN_PIN_NUMBER
 } RN_PinType;
 
-typedef enum {
+typedef enum
+{
    RN_OK = 0,
    RN_LINK_ERR_NO_PIN,
    RN_LINK_ERR_DIRECTION,
    RN_LINK_ERR_TYPE,
    RN_LINK_ERR_ALREADY_CONNECTED
 } RN_Error;
+
+typedef enum
+{
+    RN_UI_IDLE,
+    RN_UI_MOVE,
+    RN_UI_LINK,
+    RN_UI_PAN
+} RN_UIState;
 // >>>
 
 // typedefs <<<
 typedef int RN_Id;
-typedef unsigned char RN_Bool;
-// >>>
-
-// const <<<
-extern RN_Bool RN_True;
-extern RN_Bool RN_False;
 // >>>
 
 // structs <<<
-typedef struct {
+
+/*
+   • RN_GraphData → core graph data
+   • RN_GraphView → selection + camera
+   • RN_UIContext → interaction FSM
+*/
+
+typedef struct
+{
    RN_Id            id;
    const char      *name;
    RN_PinDirection  direction;
@@ -50,7 +65,8 @@ typedef struct {
    float            x, y;        // pin position local to node
 } RN_Pin;
 
-typedef struct {
+typedef struct
+{
    RN_Id       id;
    const char *type;     // "Blur", "FFmpegFilter", etc.
    const char *label;    // user-visible
@@ -61,23 +77,15 @@ typedef struct {
    void       *userdata; // Lua / backend-specific payload
 } RN_Node;
 
-typedef struct {
+typedef struct
+{
    RN_Id id;
    RN_Id from_pin;  // output pin
    RN_Id to_pin;    // input pin
 } RN_Link;
 
-/* typedef struct { */
-/*     float node_radius; */
-/*     float pin_radius; */
-/*     float wire_thickness; */
-/*     Color node_bg; */
-/*     Color node_border; */
-/*     Color pin_in; */
-/*     Color pin_out; */
-/* } RN_Style; */
-
-typedef struct RN_Graph {
+typedef struct
+{
    RN_Node *nodes;
    int      node_count;
 
@@ -89,22 +97,62 @@ typedef struct RN_Graph {
 
    RN_Id next_id;
 } RN_Graph;
+
+typedef struct
+{
+   RN_UIState state;
+   Vector2    mouse_start;
+   Vector2    mouse_prev;
+   RN_Id      hot_node;     // hovered
+   RN_Id      hot_pin;
+   RN_Id      active_pin;   // when connecting
+} RN_UIContext;
+
+typedef struct
+{
+   RN_Id    *selection;
+   int       selection_count;
+   int       selection_capacity;
+
+   Vector2   pan;
+   float     zoom;
+} RN_GraphView;
+
+/* typedef struct { */
+/*     float node_radius; */
+/*     float pin_radius; */
+/*     float wire_thickness; */
+/*     Color node_bg; */
+/*     Color node_border; */
+/*     Color pin_in; */
+/*     Color pin_out; */
+/* } RN_Style; */
+
+/* typedef struct { */
+/*     RN_Graph      *graph; */
+/*     RN_GraphView   view;  */
+/*     RN_UIContext   ui;    */
+/* } RN_GraphEditor; */
 // >>>
 
 // prototypes <<<
-extern RN_Graph * rn_graph_new(void);
-extern void       rn_graph_free(RN_Graph *g);
+extern RN_UIContext * rn_ui_new(void);
+extern void           rn_ui_free(RN_UIContext *ui);
+extern void           rn_ui_update(RN_UIContext *ui, RN_GraphView *view, RN_Graph *g);
 
-extern RN_Id      rn_graph_add_node(RN_Graph *g, const char *type, const char *label);
-extern RN_Id      rn_graph_add_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id);
-extern void       rn_graph_draw(RN_Graph *g);
+extern RN_GraphView * rn_view_new(void);
+extern void           rn_view_free(RN_GraphView *gv);
 
-extern RN_Id      rn_node_add_pin(RN_Graph *g, RN_Id node_id, const char *name, RN_PinDirection dir, RN_PinType type);
-extern void       rn_node_set_pos(RN_Graph *g, RN_Id n, float  x, float  y);
-extern void       rn_node_get_pos(RN_Graph *g, RN_Id n, float *x, float *y);
+extern RN_Graph *     rn_graph_new(void);
+extern void           rn_graph_free(RN_Graph *g);
 
-extern void       rn_graph_handle_mouse(RN_Graph *g);
-extern void       rn_graph_handle_keyboard(RN_Graph *g);
+extern RN_Id  rn_graph_add_node(RN_Graph *g, const char *type, const char *label);
+extern RN_Id  rn_graph_add_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id);
+extern void   rn_graph_draw(RN_Graph *g);
+
+extern RN_Id  rn_node_add_pin(RN_Graph *g, RN_Id node_id, const char *name, RN_PinDirection dir, RN_PinType type);
+extern void   rn_node_set_pos(RN_Graph *g, RN_Id n, Vector2 pos);
+extern void   rn_node_get_pos(RN_Graph *g, RN_Id n, Vector2 *pos);
 // >>>
 
 #endif // RAYNODE_H
