@@ -12,6 +12,7 @@ static inline RN_Id rn_next_id(RN_GraphData *data);
 
 static void         rn_view_select_node(RN_GraphView *view, RN_Id id, bool multi);
 static void         rn_view_clear_selection(RN_GraphView *view);
+static Vector2      rn_view_screen_to_world(RN_GraphView *view, Vector2 screen_pos);
 
 static void         rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
 static void         rn_ui_update_move(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
@@ -312,6 +313,12 @@ static void rn_view_clear_selection(RN_GraphView *view) // <<<
    view->selection_count = 0;
 } // >>>
 
+static Vector2 rn_view_screen_to_world(RN_GraphView *view, Vector2 screen_pos) // <<<
+{
+   // Convert Screen (Mouse) coordinates to World (Graph) coordinates
+   return Vector2Scale(Vector2Subtract(screen_pos, view->pan), 1.0f / view->zoom);
+} // >>>
+
 static void rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphView *view, Vector2 delta) // <<<
 {
    for (int i = 0; i < view->selection_count; i++)
@@ -327,7 +334,8 @@ static void rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphView *view,
 
 static void rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
 {
-   Vector2 m = GetMousePosition();
+   Vector2 m_screen = GetMousePosition();
+   Vector2 m        = rn_view_screen_to_world(view, m_screen);
 
    ui->hot_pin  = rn_pin_at_pos(data, m, 6.0f);
    ui->hot_node = (ui->hot_pin == RN_NO_ID) ? rn_node_at_pos(data, m) : RN_NO_ID;
@@ -343,14 +351,14 @@ static void rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
       {
          rn_view_select_node(view, ui->hot_node, false);
          ui->state       = RN_UI_MOVE;
-         ui->mouse_start = m;
-         ui->mouse_prev  = m;
+         ui->mouse_start = m_screen;
+         ui->mouse_prev  = m_screen;
       }
       else
       {
          rn_view_clear_selection(view);
          ui->state      = RN_UI_PAN;
-         ui->mouse_prev = m;
+         ui->mouse_prev = m_screen;
       }
    }
 } // >>>
@@ -526,6 +534,22 @@ void rn_graph_draw(RN_GraphData *data) // <<<
    {
       rn_node_draw(data, &data->nodes[i]);
       rn_node_draw_pins(data, &data->nodes[i]);
+   }
+} // >>>
+
+void rn_ui_draw(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
+{
+   // Draw the connection line while dragging
+   if (ui->state == RN_UI_LINK && ui->active_pin != RN_NO_ID)
+   {
+      RN_Pin *p = rn_graph_get_pin(data, ui->active_pin);
+      if (p)
+      {
+         Vector2 start = rn_pin_calc_world_pos(data, p);
+         Vector2 end   = rn_view_screen_to_world(view, GetMousePosition());
+
+         DrawLineBezier(start, end, 2.0f, RAYWHITE);
+      }
    }
 } // >>>
 

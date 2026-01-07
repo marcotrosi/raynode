@@ -19,7 +19,7 @@ int main(void)
    RN_Id out   = rn_node_add_pin(gd, blur, "image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
    RN_Id save  = rn_graph_add_node(gd, "Save", "Save PNG"); rn_node_set_pos(gd, save, (Vector2){400, 200});
    RN_Id sin   = rn_node_add_pin(gd, save, "image", RN_PIN_INPUT, RN_PIN_IMAGE);
-   RN_Id link  = rn_graph_add_link(gd, out, sin);
+   /* RN_Id link  = rn_graph_add_link(gd, out, sin); */
    //--------------------------------------------------------------------------------------
 
    while(!WindowShouldClose())
@@ -30,6 +30,7 @@ int main(void)
          ClearBackground(DARKGRAY);
          BeginMode2D((Camera2D){.offset=gv->pan, .zoom=gv->zoom});
             rn_graph_draw(gd);
+            rn_ui_draw(ui, gv, gd);
          EndMode2D();
       EndDrawing();
    }
