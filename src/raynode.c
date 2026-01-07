@@ -360,7 +360,7 @@ static void rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
       }
       else if (ui->hot_node != RN_NO_ID)
       {
-         rn_view_select_node(view, ui->hot_node, false);
+         rn_view_select_node(view, ui->hot_node, (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)));
          ui->state       = RN_UI_MOVE;
          ui->mouse_start = m_screen;
          ui->mouse_prev  = m_screen;
@@ -376,7 +376,7 @@ static void rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
 
 static void rn_ui_update_move(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
 {
-   Vector2 m = GetMousePosition();
+   Vector2 m     = GetMousePosition();
    Vector2 delta = Vector2Subtract(m, ui->mouse_prev);
 
    rn_graph_move_selected_nodes(data, view, delta);
