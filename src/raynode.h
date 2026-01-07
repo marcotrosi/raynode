@@ -96,7 +96,7 @@ typedef struct
    int      link_count;
 
    RN_Id next_id;
-} RN_Graph;
+} RN_GraphData;
 
 typedef struct
 {
@@ -129,30 +129,30 @@ typedef struct
 /* } RN_Style; */
 
 /* typedef struct { */
-/*     RN_Graph      *graph; */
-/*     RN_GraphView   view;  */
-/*     RN_UIContext   ui;    */
+/*     RN_GraphData *graph; */
+/*     RN_GraphView *view;  */
+/*     RN_UIContext *ui;    */
 /* } RN_GraphEditor; */
 // >>>
 
 // prototypes <<<
 extern RN_UIContext * rn_ui_new(void);
 extern void           rn_ui_free(RN_UIContext *ui);
-extern void           rn_ui_update(RN_UIContext *ui, RN_GraphView *view, RN_Graph *g);
+extern void           rn_ui_update(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
 
 extern RN_GraphView * rn_view_new(void);
-extern void           rn_view_free(RN_GraphView *gv);
+extern void           rn_view_free(RN_GraphView *view);
 
-extern RN_Graph *     rn_graph_new(void);
-extern void           rn_graph_free(RN_Graph *g);
+extern RN_GraphData * rn_graph_new(void);
+extern void           rn_graph_free(RN_GraphData *data);
 
-extern RN_Id  rn_graph_add_node(RN_Graph *g, const char *type, const char *label);
-extern RN_Id  rn_graph_add_link(RN_Graph *g, RN_Id from_pin_id, RN_Id to_pin_id);
-extern void   rn_graph_draw(RN_Graph *g);
+extern RN_Id  rn_graph_add_node(RN_GraphData *data, const char *type, const char *label);
+extern RN_Id  rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
+extern void   rn_graph_draw(RN_GraphData *data);
 
-extern RN_Id  rn_node_add_pin(RN_Graph *g, RN_Id node_id, const char *name, RN_PinDirection dir, RN_PinType type);
-extern void   rn_node_set_pos(RN_Graph *g, RN_Id n, Vector2 pos);
-extern void   rn_node_get_pos(RN_Graph *g, RN_Id n, Vector2 *pos);
+extern RN_Id  rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *name, RN_PinDirection dir, RN_PinType type);
+extern void   rn_node_set_pos(RN_GraphData *data, RN_Id n, Vector2 pos);
+extern void   rn_node_get_pos(RN_GraphData *data, RN_Id n, Vector2 *pos);
 // >>>
 
 #endif // RAYNODE_H

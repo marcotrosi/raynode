@@ -5,12 +5,12 @@ int main(void)
 {
    const int screenWidth  = 800;
    const int screenHeight = 600;
-   InitWindow(screenWidth, screenHeight, "raynode demo");
+   InitWindow(screenWidth, screenHeight, "RAYNODE DEMO");
    SetTargetFPS(30);
 
    // RayNode Setup
    //--------------------------------------------------------------------------------------
-   RN_Graph     *gd = rn_graph_new();
+   RN_GraphData *gd = rn_graph_new();
    RN_GraphView *gv = rn_view_new();
    RN_UIContext *ui = rn_ui_new();
 
