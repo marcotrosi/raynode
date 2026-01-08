@@ -49,7 +49,7 @@ static inline RN_Id rn_next_id(RN_GraphData *data) // <<<
 
 void rn_draw_text(RN_DrawContext *draw, const char *text, Vector2 pos, Color color) // <<<
 {
-    DrawTextEx(draw->style->font, text, pos, draw->style->font_size * draw->view->zoom, draw->style->font_spacing, color);
+    DrawTextEx(draw->style->font, text, pos, draw->style->font_size, draw->style->font_spacing, color);
 } // >>>
 
 static int rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir) // <<<
@@ -194,14 +194,14 @@ static void rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) /
    int segments = 6;
 
    DrawRectangleRounded     (node_rec, draw->style->node_radius, segments, draw->style->node_bg    );
-   DrawRectangleRoundedLines(node_rec, draw->style->node_radius, segments, draw->style->node_border);
+   /* DrawRectangleRoundedLines(node_rec, draw->style->node_radius, segments, draw->style->node_border); */
 
    rn_draw_text(draw, n->label, (Vector2){n->x + 8, n->y + 6}, draw->style->node_title_fg);
 } // >>>
 
 static void rn_node_draw_highlight(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
 {
-   Rectangle node_rec = { n->x-1, n->y-1, n->width+2, n->height+2 };
+   Rectangle node_rec = { n->x, n->y, n->width, n->height };
    int segments = 6;
 
    DrawRectangleRoundedLinesEx(node_rec, draw->style->node_radius, segments, draw->style->node_highlight_thickness, draw->style->node_highlight);

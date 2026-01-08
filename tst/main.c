@@ -5,6 +5,7 @@ int main(void)
 {
    const int screenWidth  = 800;
    const int screenHeight = 600;
+   /* SetConfigFlags(FLAG_MSAA_4X_HINT); */
    InitWindow(screenWidth, screenHeight, "RAYNODE DEMO");
    SetTargetFPS(30);
 
@@ -26,8 +27,8 @@ int main(void)
    RN_Id save  = rn_graph_add_node(gd, "Save", "Save PNG"); rn_node_set_pos(gd, save, (Vector2){600, 200});
    RN_Id sin   = rn_node_add_pin(gd, save, "image", RN_PIN_INPUT, RN_PIN_IMAGE);
 
-   /* (void)rn_graph_add_link(gd, lout, bin); */
-   /* (void)rn_graph_add_link(gd, bout, sin); */
+   (void)rn_graph_add_link(gd, lout, bin);
+   (void)rn_graph_add_link(gd, bout, sin);
    //--------------------------------------------------------------------------------------
 
    while(!WindowShouldClose())
