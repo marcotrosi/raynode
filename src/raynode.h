@@ -38,6 +38,7 @@ typedef enum
     RN_UI_IDLE,
     RN_UI_MOVE,
     RN_UI_LINK,
+    RN_UI_ZOOM,
     RN_UI_PAN
 } RN_UIState;
 // >>>
@@ -101,8 +102,11 @@ typedef struct
 typedef struct
 {
    RN_UIState state;
+
    Vector2    mouse_start;
    Vector2    mouse_prev;
+   float      mouse_wheel;
+
    RN_Id      hot_node;     // hovered
    RN_Id      hot_pin;
    RN_Id      active_pin;   // when connecting

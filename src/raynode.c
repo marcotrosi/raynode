@@ -18,6 +18,7 @@ static void         rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_G
 static void         rn_ui_update_move(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
 static void         rn_ui_update_link(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
 static void         rn_ui_update_pan (RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+static void         rn_ui_update_zoom(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
 
 static RN_Node *    rn_graph_get_node(RN_GraphData *data, RN_Id node_id);
 static RN_Pin  *    rn_graph_get_pin (RN_GraphData *data, RN_Id pin_id );
@@ -347,9 +348,9 @@ static void rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
 {
    Vector2 m_screen = GetMousePosition();
    Vector2 m        = rn_view_screen_to_world(view, m_screen);
-
-   ui->hot_pin  = rn_pin_at_pos(data, m, 6.0f);
-   ui->hot_node = (ui->hot_pin == RN_NO_ID) ? rn_node_at_pos(data, m) : RN_NO_ID;
+   ui->hot_pin      = rn_pin_at_pos(data, m, 6.0f);
+   ui->hot_node     = (ui->hot_pin == RN_NO_ID) ? rn_node_at_pos(data, m) : RN_NO_ID;
+   ui->mouse_wheel  = GetMouseWheelMove();
 
    if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
    {
@@ -371,6 +372,10 @@ static void rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
          ui->state      = RN_UI_PAN;
          ui->mouse_prev = m_screen;
       }
+   }
+   else if (ui->mouse_wheel != 0)
+   {
+      ui->state = RN_UI_ZOOM;
    }
 } // >>>
 
@@ -421,6 +426,34 @@ static void rn_ui_update_pan(RN_UIContext *ui, RN_GraphView *view, RN_GraphData 
    {
       ui->state = RN_UI_IDLE;
    }
+} // >>>
+
+static void rn_ui_update_zoom(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
+{
+   /* if (ui->mouse_wheel != 0) */ // Ellie, do I need to check again, it's the same check that activated update_zoom() in the first place
+   /* { */
+      // 1. Get where the mouse is in the world BEFORE zoom
+      Vector2 mouse_world = rn_view_screen_to_world(view, GetMousePosition());
+
+      // 2. Apply zoom
+      view->zoom += ui->mouse_wheel * 0.1f;
+      if (view->zoom < 0.1f)
+      {
+         view->zoom = 0.1f;
+      }
+      else if (view->zoom > 4.0f)
+      {
+         view->zoom = 4.0f;
+      }
+
+      // 3. Adjust Pan so the point under mouse remains stationary
+      // New Offset = MouseScreen - (MouseWorld * NewZoom)
+      Vector2 mouse_screen = GetMousePosition();
+      view->pan = Vector2Subtract(mouse_screen, Vector2Scale(mouse_world, view->zoom));
+   /* } */
+
+   ui->mouse_wheel = 0.0f; // Ellie, do I have to reset or is the overwriting from update_idle() enough?
+   ui->state = RN_UI_IDLE;
 } // >>>
 // >>>
 
@@ -612,6 +645,7 @@ void rn_ui_update(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <
        case RN_UI_IDLE:    rn_ui_update_idle(ui, view, data);    break;
        case RN_UI_MOVE:    rn_ui_update_move(ui, view, data);    break;
        case RN_UI_LINK:    rn_ui_update_link(ui, view, data);    break;
+       case RN_UI_ZOOM:    rn_ui_update_zoom(ui, view, data);    break;
        case RN_UI_PAN:     rn_ui_update_pan(ui, view, data);     break;
     }
 } // >>>
