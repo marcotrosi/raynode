@@ -10,9 +10,11 @@ int main(void)
 
    // RayNode Setup
    //--------------------------------------------------------------------------------------
-   RN_GraphData *gd = rn_graph_new();
-   RN_GraphView *gv = rn_view_new();
-   RN_UIContext *ui = rn_ui_new();
+   RN_GraphData   *gd = rn_graph_new();
+   RN_GraphView   *gv = rn_view_new();
+   RN_UIContext   *ui = rn_ui_new();
+   RN_Style       *st = rn_style_new(RN_THEME_DARK);
+   RN_DrawContext  dc = {st, gv, ui};
 
    RN_Id load  = rn_graph_add_node(gd, "Load", "Load Image"); rn_node_set_pos(gd, load, (Vector2){100, 100});
    RN_Id lout  = rn_node_add_pin(gd, load, "Image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
@@ -24,8 +26,8 @@ int main(void)
    RN_Id save  = rn_graph_add_node(gd, "Save", "Save PNG"); rn_node_set_pos(gd, save, (Vector2){600, 200});
    RN_Id sin   = rn_node_add_pin(gd, save, "image", RN_PIN_INPUT, RN_PIN_IMAGE);
 
-   (void)rn_graph_add_link(gd, lout, bin);
-   (void)rn_graph_add_link(gd, bout, sin);
+   /* (void)rn_graph_add_link(gd, lout, bin); */
+   /* (void)rn_graph_add_link(gd, bout, sin); */
    //--------------------------------------------------------------------------------------
 
    while(!WindowShouldClose())
@@ -33,11 +35,11 @@ int main(void)
       rn_ui_update(ui, gv, gd);
 
       BeginDrawing();
-         ClearBackground(DARKGRAY);
+         ClearBackground(dc.style->world_bg);
          BeginMode2D((Camera2D){.offset=gv->pan, .zoom=gv->zoom});
-            rn_graph_draw(gd);
-            rn_view_draw(gv, gd);
-            rn_ui_draw(ui, gv, gd);
+            rn_graph_draw(&dc, gd);
+            rn_view_draw (&dc, gd);
+            rn_ui_draw   (&dc, gd);
          EndMode2D();
       EndDrawing();
    }
@@ -45,6 +47,7 @@ int main(void)
    rn_graph_free(gd);
    rn_view_free(gv);
    rn_ui_free(ui);
+   rn_style_free(st);
 
    CloseWindow();
 

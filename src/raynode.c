@@ -9,6 +9,7 @@
 
 // private function prototypes <<<
 static inline RN_Id rn_next_id(RN_GraphData *data);
+static        void  rn_draw_text(RN_DrawContext *draw, const char *text, Vector2 pos, Color color);
 
 static void         rn_view_select_node(RN_GraphView *view, RN_Id id, bool multi);
 static void         rn_view_clear_selection(RN_GraphView *view);
@@ -28,22 +29,27 @@ static bool         rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_
 static void         rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphView *view, Vector2 delta);
 
 static int          rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir);
-static void         rn_node_draw(RN_GraphData *data, RN_Node *n);
-static void         rn_node_draw_pins(RN_GraphData *data, RN_Node *n);
-static void         rn_node_draw_highlight(RN_GraphData *data, RN_Node *n);
+static void         rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
+static void         rn_node_draw_pins(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
+static void         rn_node_draw_highlight(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
 static RN_Id        rn_node_at_pos(RN_GraphData *data, Vector2 pos);
 
 static Vector2      rn_pin_calc_world_pos(RN_GraphData *data, RN_Pin *p);
 static bool         rn_pin_is_type_compatible(RN_PinType a, RN_PinType b);
 static RN_Id        rn_pin_at_pos(RN_GraphData *data, Vector2 pos, float radius);
 
-static void         rn_link_draw(RN_GraphData *data, RN_Link *link);
+static void         rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link);
 // >>>
 
 // private functions <<<
 static inline RN_Id rn_next_id(RN_GraphData *data) // <<<
 {
    return data->next_id++;
+} // >>>
+
+void rn_draw_text(RN_DrawContext *draw, const char *text, Vector2 pos, Color color) // <<<
+{
+    DrawTextEx(draw->style->font, text, pos, draw->style->font_size * draw->view->zoom, draw->style->font_spacing, color);
 } // >>>
 
 static int rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir) // <<<
@@ -182,29 +188,26 @@ static RN_Link *rn_graph_get_link(RN_GraphData *data, RN_Id link_id) // <<<
    return NULL;
 } // >>>
 
-static void rn_node_draw(RN_GraphData *data, RN_Node *n) // <<<
+static void rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
 {
    Rectangle node_rec = { n->x, n->y, n->width, n->height };
-   float roundness = 0.1;
-   int   segments  = 6  ;
+   int segments = 6;
 
-   DrawRectangleRounded     (node_rec, roundness, segments, LIGHTGRAY);
-   DrawRectangleRoundedLines(node_rec, roundness, segments, RAYWHITE );
+   DrawRectangleRounded     (node_rec, draw->style->node_radius, segments, draw->style->node_bg    );
+   DrawRectangleRoundedLines(node_rec, draw->style->node_radius, segments, draw->style->node_border);
 
-   DrawText(n->label, n->x + 8, n->y + 6, 14, DARKGRAY);
+   rn_draw_text(draw, n->label, (Vector2){n->x + 8, n->y + 6}, draw->style->node_title_fg);
 } // >>>
 
-static void rn_node_draw_highlight(RN_GraphData *data, RN_Node *n) // <<<
+static void rn_node_draw_highlight(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
 {
    Rectangle node_rec = { n->x-1, n->y-1, n->width+2, n->height+2 };
-   float roundness = 0.1;
-   float thickness = 2.0;
-   int   segments  = 6  ;
+   int segments = 6;
 
-   DrawRectangleRoundedLinesEx(node_rec, roundness, segments, thickness, GOLD);
+   DrawRectangleRoundedLinesEx(node_rec, draw->style->node_radius, segments, draw->style->node_highlight_thickness, draw->style->node_highlight);
 } // >>>
 
-static void rn_node_draw_pins(RN_GraphData *data, RN_Node *n) // <<<
+static void rn_node_draw_pins(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
 {
    Vector2 pos;
    Color   c;
@@ -219,13 +222,13 @@ static void rn_node_draw_pins(RN_GraphData *data, RN_Node *n) // <<<
 
       pos = rn_pin_calc_world_pos(data, p);
 
-      c = (p->direction == RN_PIN_INPUT) ? SKYBLUE : ORANGE;
+      c = (p->direction == RN_PIN_INPUT) ? draw->style->pin_in : draw->style->pin_out;
 
-      DrawCircleV(pos, 5, c);
+      DrawCircleV(pos, draw->style->pin_radius, c);
    }
 } // >>>
 
-static void rn_link_draw(RN_GraphData *data, RN_Link *link) // <<<
+static void rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link) // <<<
 {
    RN_Pin *from = rn_graph_get_pin(data, link->from_pin);
    RN_Pin *to   = rn_graph_get_pin(data, link->to_pin);
@@ -238,7 +241,7 @@ static void rn_link_draw(RN_GraphData *data, RN_Link *link) // <<<
    Vector2 a = rn_pin_calc_world_pos(data, from);
    Vector2 b = rn_pin_calc_world_pos(data, to);
 
-   DrawLineBezier(a, b, 2.0f, RAYWHITE);
+   DrawLineBezier(a, b, draw->style->link_thickness, draw->style->link_connected);
 } // >>>
 
 static bool rn_pin_is_type_compatible(RN_PinType a, RN_PinType b) // <<<
@@ -395,7 +398,7 @@ static void rn_ui_update_move(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
 
 static void rn_ui_update_link(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
 {
-   Vector2 m = GetMousePosition();
+   Vector2 m = rn_view_screen_to_world(view, GetMousePosition());
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
@@ -487,6 +490,10 @@ RN_UIContext * rn_ui_new(void) // <<<
 
 void rn_ui_free(RN_UIContext *ui) // <<<
 {
+   if (!ui)
+   {
+      return;
+   }
    free(ui);
 } // >>>
 
@@ -504,7 +511,99 @@ RN_GraphView * rn_view_new(void) // <<<
 
 void rn_view_free(RN_GraphView *view) // <<<
 {
+   if (!view)
+   {
+      return;
+   }
    free(view);
+} // >>>
+
+RN_Style * rn_style_new(RN_Theme theme) // <<<
+{
+   RN_Style *st = malloc(sizeof *st);
+   if (!st)
+   {
+      return NULL;
+   }
+
+   memset(st, 0, sizeof *st);
+
+   switch(theme)
+   {
+      case RN_THEME_DARK:
+         {
+            // geometry
+            st->node_radius              = 0.1f;
+            st->node_border_thickness    = 1.0f;
+            st->node_highlight_thickness = 2.0f;
+            st->pin_radius               = 5.0f;
+            st->link_thickness           = 2.0f;
+
+            // colors
+            st->world_bg                 = DARKGRAY;
+            st->node_bg                  = LIGHTGRAY;
+            st->node_border              = RAYWHITE;
+            st->node_highlight           = GOLD;
+            st->node_title_bg            = MAROON;
+            st->node_title_fg            = DARKGRAY;
+            st->pin_in                   = SKYBLUE;
+            st->pin_out                  = ORANGE;
+            st->link_connected           = RAYWHITE;
+            st->link_connecting          = GOLD;
+
+            // typography
+            st->font_size                = 14;
+            st->font_spacing             = 1;
+
+            break;
+         }
+
+      case RN_THEME_LIGHT:
+         {
+            // geometry
+            st->node_radius              = 0.1f;
+            st->node_border_thickness    = 1.0f;
+            st->node_highlight_thickness = 2.0f;
+            st->pin_radius               = 5.0f;
+            st->link_thickness           = 2.0f;
+
+            // colors
+            st->world_bg                 = DARKGRAY;
+            st->node_bg                  = LIGHTGRAY;
+            st->node_border              = RAYWHITE;
+            st->node_highlight           = GOLD;
+            st->node_title_bg            = MAROON;
+            st->node_title_fg            = DARKGRAY;
+            st->pin_in                   = SKYBLUE;
+            st->pin_out                  = ORANGE;
+            st->link_connected           = RAYWHITE;
+            st->link_connecting          = GOLD;
+
+            // typography
+            st->font_size                = 14;
+            st->font_spacing             = 1;
+
+            break;
+         }
+   }
+
+   st->font = LoadFontEx("assets/fonts/dejavu-sans/DejaVuSans.ttf", 32, NULL, 0);
+   if (st->font.texture.id == 0)
+   {
+      TraceLog(LOG_ERROR, "Failed to load font");
+   }
+   
+   return st;
+} // >>>
+
+void rn_style_free(RN_Style *style) // <<<
+{
+   if (!style)
+   {
+      return;
+   }
+   UnloadFont(style->font);
+   free(style);
 } // >>>
 
 RN_Id rn_graph_add_node(RN_GraphData *data, const char *type, const char *label) // <<<
@@ -563,44 +662,44 @@ RN_Id rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) 
    return rn_graph_link_pins(data, from_pin_id, to_pin_id);
 } // >>>
 
-void rn_graph_draw(RN_GraphData *data) // <<<
+void rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    for (int i = 0; i < data->link_count; i++)
    {
-      rn_link_draw(data, &data->links[i]);
+      rn_link_draw(draw, data, &data->links[i]);
    }
 
    for (int i = 0; i < data->node_count; i++)
    {
-      rn_node_draw(data, &data->nodes[i]);
-      rn_node_draw_pins(data, &data->nodes[i]);
+      rn_node_draw(draw, data, &data->nodes[i]);
+      rn_node_draw_pins(draw, data, &data->nodes[i]);
    }
 } // >>>
 
-void rn_view_draw(RN_GraphView *view, RN_GraphData *data) // <<<
+void rn_view_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
-   if (view->selection_count > 0)
+   if (draw->view->selection_count > 0)
    {
-      for (int i = 0; i < view->selection_count; i++)
+      for (int i = 0; i < draw->view->selection_count; i++)
       {
-         RN_Node *n = rn_graph_get_node(data, view->selection[i]);
-         rn_node_draw_highlight(data, n);
+         RN_Node *n = rn_graph_get_node(data, draw->view->selection[i]);
+         rn_node_draw_highlight(draw, data, n);
       }
    }
 } // >>>
 
-void rn_ui_draw(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
+void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    // Draw the connection line while dragging
-   if (ui->state == RN_UI_LINK && ui->pin_active != RN_NO_ID)
+   if (draw->ui->state == RN_UI_LINK && draw->ui->pin_active != RN_NO_ID)
    {
-      RN_Pin *p = rn_graph_get_pin(data, ui->pin_active);
+      RN_Pin *p = rn_graph_get_pin(data, draw->ui->pin_active);
       if (p)
       {
          Vector2 start = rn_pin_calc_world_pos(data, p);
-         Vector2 end   = rn_view_screen_to_world(view, GetMousePosition());
+         Vector2 end   = rn_view_screen_to_world(draw->view, GetMousePosition());
 
-         DrawLineBezier(start, end, 2.0f, GOLD);
+         DrawLineBezier(start, end, draw->style->link_thickness, draw->style->link_connecting);
       }
    }
 } // >>>

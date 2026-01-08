@@ -41,6 +41,12 @@ typedef enum
     RN_UI_ZOOM,
     RN_UI_PAN
 } RN_UIState;
+
+typedef enum
+{
+   RN_THEME_DARK,
+   RN_THEME_LIGHT
+} RN_Theme;
 // >>>
 
 // typedefs <<<
@@ -50,9 +56,9 @@ typedef int RN_Id;
 // structs <<<
 
 /*
-   • RN_GraphData → core graph data
-   • RN_GraphView → selection + camera
-   • RN_UIContext → interaction FSM
+   • RN_GraphData   → core graph data
+   • RN_GraphView   → selection + camera
+   • RN_UIContext   → interaction FSM
 */
 
 typedef struct
@@ -123,17 +129,43 @@ typedef struct
    float     zoom;
 } RN_GraphView;
 
-/* typedef struct { */
-/*     float node_radius; */
-/*     float pin_radius; */
-/*     float wire_thickness; */
-/*     Color node_bg; */
-/*     Color node_border; */
-/*     Color pin_in; */
-/*     Color pin_out; */
-/* } RN_Style; */
+typedef struct
+{
+    // geometry
+    float node_radius;
+    float node_border_thickness;
+    float node_highlight_thickness;
+    float pin_radius;
+    float link_thickness;
 
-/* typedef struct { */
+    // colors
+    Color world_bg;
+    Color node_bg;
+    Color node_border;
+    Color node_highlight;
+    Color node_title_bg;
+    Color node_title_fg;
+    Color pin_in;
+    Color pin_out;
+    Color link_connected;
+    Color link_connecting;
+
+    // typography
+    Font  font;
+    int   font_size;
+    int   font_spacing;
+
+} RN_Style;
+
+typedef struct
+{
+    RN_Style     *style;
+    RN_GraphView *view;
+    RN_UIContext *ui;
+} RN_DrawContext;
+
+/* typedef struct */
+/* { */
 /*     RN_GraphData *graph; */
 /*     RN_GraphView *view;  */
 /*     RN_UIContext *ui;    */
@@ -151,12 +183,15 @@ extern void           rn_view_free(RN_GraphView *view);
 extern RN_GraphData * rn_graph_new(void);
 extern void           rn_graph_free(RN_GraphData *data);
 
+extern RN_Style     * rn_style_new(RN_Theme theme);
+extern void           rn_style_free(RN_Style *style);
+
 extern RN_Id  rn_graph_add_node(RN_GraphData *data, const char *type, const char *label);
 extern RN_Id  rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
 
-extern void   rn_graph_draw(RN_GraphData *data);
-extern void   rn_view_draw(RN_GraphView *view, RN_GraphData *data);
-extern void   rn_ui_draw(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+extern void   rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data);
+extern void   rn_view_draw(RN_DrawContext *draw, RN_GraphData *data);
+extern void   rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data);
 
 extern RN_Id  rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *name, RN_PinDirection dir, RN_PinType type);
 extern void   rn_node_set_pos(RN_GraphData *data, RN_Id n, Vector2 pos);
