@@ -103,13 +103,14 @@ typedef struct
 {
    RN_UIState state;
 
-   Vector2    mouse_start;
-   Vector2    mouse_prev;
+   Vector2    mouse_prev_pos;
    float      mouse_wheel;
 
-   RN_Id      hot_node;     // hovered
-   RN_Id      hot_pin;
-   RN_Id      active_pin;   // when connecting
+   RN_Id      node_hovered;
+
+   RN_Id      pin_hovered;
+   RN_Id      pin_active;
+
 } RN_UIContext;
 
 typedef struct
