@@ -7,6 +7,90 @@
 #define RN_NO_ID 0
 // >>>
 
+// colors <<<
+#define RN_BLACK     (Color){  0,   0,   0, 255} // #000000
+#define RN_GRAY1     (Color){ 25,  25,  25, 255} // #191919
+#define RN_GRAY2     (Color){ 52,  52,  52, 255} // #343434
+#define RN_GRAY3     (Color){ 78,  78,  78, 255} // #4E4E4E
+#define RN_GRAY4     (Color){103, 103, 103, 255} // #676767
+#define RN_GRAY5     (Color){128, 128, 128, 255} // #808080
+#define RN_GRAY6     (Color){154, 154, 154, 255} // #9A9A9A
+#define RN_GRAY7     (Color){179, 179, 179, 255} // #B3B3B3
+#define RN_GRAY8     (Color){204, 204, 204, 255} // #CCCCCC
+#define RN_GRAY9     (Color){230, 230, 230, 255} // #E6E6E6
+#define RN_WHITE     (Color){255, 255, 255, 255} // #FFFFFF
+
+#define RN_NIGHT     (Color){ 14,  42, 123, 255} // #0E2A7B
+#define RN_DENIM     (Color){ 34,  84, 124, 255} // #22547C
+#define RN_LAKE      (Color){ 55, 126, 126, 255} // #377E7E
+#define RN_TEAL      (Color){ 55, 126,  89, 255} // #377E59
+#define RN_MOSS      (Color){ 55, 126,  55, 255} // #377E37
+#define RN_FERN      (Color){103, 127,  36, 255} // #677F24
+#define RN_LICHEN    (Color){127, 123,  37, 255} // #7F7B25
+#define RN_MUD       (Color){123,  97,  29, 255} // #7B611D
+#define RN_CHESTNUT  (Color){118,  57,  18, 255} // #763912
+#define RN_MAROON    (Color){116,  20,  14, 255} // #74140E
+#define RN_WINE      (Color){116,  20,  63, 255} // #74143F
+#define RN_PLUM      (Color){116,  20, 123, 255} // #74147B
+#define RN_INDIGO    (Color){ 77,  10, 123, 255} // #4D0A7B
+
+#define RN_NAVY      (Color){ 24,  63, 185, 255} // #183FB9 
+#define RN_PETROL    (Color){ 55, 125, 185, 255} // #377DB9 
+#define RN_SEA       (Color){ 86, 189, 189, 255} // #56BDBD 
+#define RN_EMERALD   (Color){ 86, 189, 134, 255} // #56BD86 
+#define RN_GRAS      (Color){ 85, 188,  82, 255} // #55BC52 
+#define RN_PEAR      (Color){154, 190,  58, 255} // #9ABE3A 
+#define RN_OLIVE     (Color){190, 184,  59, 255} // #BEB83B 
+#define RN_MUSTARD   (Color){183, 146,  48, 255} // #B79230 
+#define RN_RUST      (Color){178,  85,  32, 255} // #B25520 
+#define RN_ROYAL     (Color){174,  35,  24, 255} // #AE2318 
+#define RN_BORDEAUX  (Color){175,  36,  95, 255} // #AF245F
+#define RN_PURPLE    (Color){173,  35, 184, 255} // #AD23B8 
+#define RN_OBSIDIAN  (Color){116,  20, 185, 255} // #7414B9
+
+#define RN_OCEAN     (Color){ 33,  81, 238, 255} // #105CFB
+#define RN_AZURE     (Color){ 75, 165, 243, 255} // #4BA5F3
+#define RN_AQUA      (Color){105, 225, 245, 255} // #69E1F5
+#define RN_TURQUOISE (Color){112, 243, 205, 255} // #70F3CD
+#define RN_SLIME     (Color){113, 243,  83, 255} // #71F353
+#define RN_LIME      (Color){198, 245,  78, 255} // #C6F54E
+#define RN_LEMON     (Color){249, 243,  80, 255} // #F9F350
+#define RN_HONEY     (Color){248, 214,  72, 255} // #F8D648
+#define RN_PUMPKIN   (Color){237, 114,  46, 255} // #ED722E
+#define RN_CHERRY    (Color){223,  48,  34, 255} // #DF3022
+#define RN_PINK      (Color){231,  50, 126, 255} // #E7327E
+#define RN_FUCHSIA   (Color){226,  49, 240, 255} // #E231F0
+#define RN_VIOLET    (Color){156,  31, 244, 255} // #9C1FF4
+
+#define RN_STEEL     (Color){172, 195, 250, 255} // #ACC3FA 
+#define RN_SKY       (Color){177, 223, 251, 255} // #B1DFFB 
+#define RN_BABY      (Color){178, 236, 244, 255} // #B2ECF4 
+#define RN_TIFFANY   (Color){180, 245, 233, 255} // #B4F5E9 
+#define RN_MINT      (Color){180, 245, 181, 255} // #B4F5B5 
+#define RN_APPLE     (Color){231, 248, 170, 255} // #E7F8AA 
+#define RN_BUTTER    (Color){253, 251, 174, 255} // #FDFBAE 
+#define RN_OAT       (Color){248, 230, 171, 255} // #F8E6AB 
+#define RN_PEACH     (Color){244, 202, 168, 255} // #F4CAA8 
+#define RN_ROSE      (Color){239, 167, 166, 255} // #EFA7A6 
+#define RN_PETALS    (Color){238, 167, 205, 255} // #EEA7CD 
+#define RN_ORCHID    (Color){234, 164, 242, 255} // #EAA4F2 
+#define RN_LAVENDER  (Color){212, 165, 244, 255} // #D4A5F4 
+
+#define RN_ICE       (Color){223, 229, 245, 255} // #DFE5F5 
+#define RN_CLOUD     (Color){226, 240, 248, 255} // #E2F0F8 
+#define RN_WATER     (Color){227, 244, 246, 255} // #E3F4F6 
+#define RN_DEW       (Color){229, 247, 244, 255} // #E5F7F4 
+#define RN_PISTACHIO (Color){228, 247, 229, 255} // #E4F7E5 
+#define RN_CELERY    (Color){245, 250, 227, 255} // #F5FAE3 
+#define RN_VANILLA   (Color){255, 254, 232, 255} // #FFFEE8 
+#define RN_CREAM     (Color){252, 247, 229, 255} // #FCF7E5 
+#define RN_SHELL     (Color){251, 239, 229, 255} // #FBEFE5 
+#define RN_BLUSH     (Color){247, 228, 228, 255} // #F7E4E4 
+#define RN_BELLIS    (Color){243, 223, 234, 255} // #F3DFEA 
+#define RN_LILAC     (Color){243, 222, 245, 255} // #F3DEF5 
+#define RN_WISTERIA  (Color){237, 224, 246, 255} // #EDE0F6 
+// >>>
+
 // enums <<<
 typedef enum
 {
@@ -45,8 +129,10 @@ typedef enum
 
 typedef enum
 {
-   RN_THEME_DARK,
-   RN_THEME_LIGHT
+   RN_THEME_DARK_DARK,
+   RN_THEME_LIGHT_DARK,
+   RN_THEME_DARK_LIGHT,
+   RN_THEME_LIGHT_LIGHT
 } RN_Theme;
 // >>>
 

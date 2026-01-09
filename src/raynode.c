@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// private function prototypes <<<
+// private prototypes <<<
 static inline RN_Id rn_next_id(RN_GraphData *data);
 static        void  rn_draw_text(RN_DrawContext *draw, const char *text, Vector2 pos, Color color);
 
@@ -687,7 +687,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
 
    switch(theme)
    {
-      case RN_THEME_DARK:
+      case RN_THEME_DARK_DARK:
          {
             // geometry
             st->node_radius              = 0.1f;
@@ -697,16 +697,16 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->link_thickness           = 2.0f;
 
             // colors
-            st->world_bg                 = DARKGRAY;
-            st->node_bg                  = LIGHTGRAY;
-            st->node_border              = RAYWHITE;
-            st->node_highlight           = GOLD;
+            st->world_bg                 = RN_GRAY1;
+            st->node_bg                  = RN_GRAY2;
+            st->node_border              = RN_BLACK;
+            st->node_highlight           = RN_HONEY;
             st->node_title_bg            = MAROON;
-            st->node_title_fg            = DARKGRAY;
-            st->pin_in                   = SKYBLUE;
+            st->node_title_fg            = RN_GRAY8;
+            st->pin_in                   = RN_AZURE;
             st->pin_out                  = ORANGE;
-            st->link_connected           = RAYWHITE;
-            st->link_connecting          = GOLD;
+            st->link_connected           = RN_GRAY8;
+            st->link_connecting          = RN_HONEY;
 
             // typography
             st->font_size                = 14;
@@ -715,7 +715,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             break;
          }
 
-      case RN_THEME_LIGHT:
+      case RN_THEME_LIGHT_DARK:
          {
             // geometry
             st->node_radius              = 0.1f;
@@ -725,16 +725,72 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->link_thickness           = 2.0f;
 
             // colors
-            st->world_bg                 = DARKGRAY;
-            st->node_bg                  = LIGHTGRAY;
-            st->node_border              = RAYWHITE;
-            st->node_highlight           = GOLD;
+            st->world_bg                 = RN_GRAY9;
+            st->node_bg                  = RN_GRAY3;
+            st->node_border              = RN_BLACK;
+            st->node_highlight           = RN_HONEY;
             st->node_title_bg            = MAROON;
-            st->node_title_fg            = DARKGRAY;
-            st->pin_in                   = SKYBLUE;
+            st->node_title_fg            = RN_GRAY8;
+            st->pin_in                   = RN_AZURE;
             st->pin_out                  = ORANGE;
-            st->link_connected           = RAYWHITE;
-            st->link_connecting          = GOLD;
+            st->link_connected           = RN_GRAY3;
+            st->link_connecting          = RN_HONEY;
+
+            // typography
+            st->font_size                = 14;
+            st->font_spacing             = 1;
+
+            break;
+         }
+
+      case RN_THEME_DARK_LIGHT:
+         {
+            // geometry
+            st->node_radius              = 0.1f;
+            st->node_border_thickness    = 1.0f;
+            st->node_highlight_thickness = 2.0f;
+            st->pin_radius               = 5.0f;
+            st->link_thickness           = 2.0f;
+
+            // colors
+            st->world_bg                 = RN_GRAY2;
+            st->node_bg                  = RN_GRAY8;
+            st->node_border              = RN_BLACK;
+            st->node_highlight           = RN_HONEY;
+            st->node_title_bg            = MAROON;
+            st->node_title_fg            = RN_GRAY2;
+            st->pin_in                   = RN_AZURE;
+            st->pin_out                  = ORANGE;
+            st->link_connected           = RN_GRAY8;
+            st->link_connecting          = RN_HONEY;
+
+            // typography
+            st->font_size                = 14;
+            st->font_spacing             = 1;
+
+            break;
+         }
+
+      case RN_THEME_LIGHT_LIGHT:
+         {
+            // geometry
+            st->node_radius              = 0.1f;
+            st->node_border_thickness    = 1.0f;
+            st->node_highlight_thickness = 2.0f;
+            st->pin_radius               = 5.0f;
+            st->link_thickness           = 2.0f;
+
+            // colors
+            st->world_bg                 = RN_GRAY9;
+            st->node_bg                  = RN_GRAY8;
+            st->node_border              = RN_BLACK;
+            st->node_highlight           = RN_HONEY;
+            st->node_title_bg            = MAROON;
+            st->node_title_fg            = RN_GRAY5;
+            st->pin_in                   = RN_AZURE;
+            st->pin_out                  = ORANGE;
+            st->link_connected           = RN_GRAY7;
+            st->link_connecting          = RN_HONEY;
 
             // typography
             st->font_size                = 14;

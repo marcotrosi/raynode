@@ -14,7 +14,7 @@ int main(void)
    RN_GraphData   *gd = rn_graph_new();
    RN_GraphView   *gv = rn_view_new();
    RN_UIContext   *ui = rn_ui_new();
-   RN_Style       *st = rn_style_new(RN_THEME_DARK);
+   RN_Style       *st = rn_style_new(RN_THEME_DARK_DARK);
    RN_DrawContext  dc = {st, gv, ui};
 
    RN_Id load  = rn_graph_add_node(gd, "Load", "Load Image"); rn_node_set_pos(gd, load, (Vector2){100, 100});
