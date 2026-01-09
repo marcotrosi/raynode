@@ -38,6 +38,7 @@ typedef enum
     RN_UI_IDLE,
     RN_UI_MOVE,
     RN_UI_LINK,
+    RN_UI_UNLINK,
     RN_UI_ZOOM,
     RN_UI_PAN
 } RN_UIState;
@@ -115,7 +116,10 @@ typedef struct
    RN_Id      node_hovered;
 
    RN_Id      pin_hovered;
-   RN_Id      pin_active;
+   RN_Id      pin_clicked;
+   RN_Id      pin_fixed;
+
+   RN_Id      link_floating;
 
 } RN_UIContext;
 

@@ -15,17 +15,20 @@ static void         rn_view_select_node(RN_GraphView *view, RN_Id id, bool multi
 static void         rn_view_clear_selection(RN_GraphView *view);
 static Vector2      rn_view_screen_to_world(RN_GraphView *view, Vector2 screen_pos);
 
-static void         rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
-static void         rn_ui_update_move(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
-static void         rn_ui_update_link(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
-static void         rn_ui_update_pan (RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
-static void         rn_ui_update_zoom(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+static void         rn_ui_update_idle  (RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+static void         rn_ui_update_move  (RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+static void         rn_ui_update_link  (RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+static void         rn_ui_update_unlink(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+static void         rn_ui_update_pan   (RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+static void         rn_ui_update_zoom  (RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
 
 static RN_Node *    rn_graph_get_node(RN_GraphData *data, RN_Id node_id);
 static RN_Pin  *    rn_graph_get_pin (RN_GraphData *data, RN_Id pin_id );
 static RN_Link *    rn_graph_get_link(RN_GraphData *data, RN_Id link_id);
-static RN_Id        rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
 static bool         rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
+static RN_Id        rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
+static void         rn_graph_update_link(RN_GraphData *data, RN_Id link_id, RN_Id to_pin_id);
+static void         rn_graph_remove_link(RN_GraphData *data, RN_Id link_id);
 static void         rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphView *view, Vector2 delta);
 
 static int          rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir);
@@ -36,6 +39,9 @@ static RN_Id        rn_node_at_pos(RN_GraphData *data, Vector2 pos);
 
 static Vector2      rn_pin_calc_world_pos(RN_GraphData *data, RN_Pin *p);
 static bool         rn_pin_is_type_compatible(RN_PinType a, RN_PinType b);
+static bool         rn_pin_has_link(RN_GraphData *data, RN_Id pin_id);
+static bool         rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirection dir);
+static RN_Id        rn_pin_get_link(RN_GraphData *data, RN_Id pin_id);
 static RN_Id        rn_pin_at_pos(RN_GraphData *data, Vector2 pos, float radius);
 
 static void         rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link);
@@ -64,29 +70,6 @@ static int rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection di
       }
    }
    return count;
-} // >>>
-
-static RN_Id rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
-{
-   data->links = realloc(data->links, sizeof(RN_Link) * (data->link_count + 1));
-
-   RN_Link *l = &data->links[data->link_count++];
-
-   memset(l, 0, sizeof(*l));
-   l->id       = rn_next_id(data);
-   l->from_pin = from_pin_id;
-   l->to_pin   = to_pin_id;
-
-   // update pin state
-   for (int i = 0; i < data->pin_count; i++)
-   {
-      if (data->pins[i].id == from_pin_id || data->pins[i].id == to_pin_id)
-      {
-         data->pins[i].link_id = l->id;
-      }
-   }
-
-   return l->id;
 } // >>>
 
 static bool rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
@@ -120,6 +103,107 @@ static bool rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pi
    }
 
    return true;
+} // >>>
+
+static RN_Id rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
+{
+   data->links = realloc(data->links, sizeof(RN_Link) * (data->link_count + 1));
+
+   RN_Link *l = &data->links[data->link_count++];
+
+   memset(l, 0, sizeof(*l));
+   l->id       = rn_next_id(data);
+   l->from_pin = from_pin_id;
+   l->to_pin   = to_pin_id;
+
+   // update pin state
+   for (int i = 0; i < data->pin_count; i++)
+   {
+      if (data->pins[i].id == from_pin_id || data->pins[i].id == to_pin_id)
+      {
+         data->pins[i].link_id = l->id;
+      }
+   }
+
+   return l->id;
+} // >>>
+
+void rn_graph_update_link(RN_GraphData *data, RN_Id link_id, RN_Id to_pin_id) // <<<
+{
+   if (!data || (link_id == RN_NO_ID) || (to_pin_id == RN_NO_ID))
+   {
+      return;
+   }
+
+   RN_Link *link = rn_graph_get_link(data, link_id);
+
+   if(!link)
+   {
+      return;
+   }
+
+   // unlink curr pin
+   RN_Pin * curr_pin = rn_graph_get_pin(data, link->to_pin);
+   if(!curr_pin)
+   {
+      return;
+   }
+   curr_pin->link_id = RN_NO_ID;
+
+   // update link
+   link->to_pin = to_pin_id;
+
+   // update new pin
+   RN_Pin * new_pin = rn_graph_get_pin(data, to_pin_id);
+   if (!new_pin || (new_pin->link_id != RN_NO_ID) || (new_pin->direction != RN_PIN_INPUT))
+   {
+      rn_graph_remove_link(data, link_id);
+      return;
+   }
+   new_pin->link_id = link_id;
+
+   return;
+} // >>>
+
+void rn_graph_remove_link(RN_GraphData *data, RN_Id link_id) // <<<
+{
+   if (!data || (link_id == RN_NO_ID))
+   {
+      return;
+   }
+
+   // we are looping and not using rn_graph_get_link() because we also need to shift the array
+   for (int i = 0; i < data->link_count; ++i)
+   {
+      RN_Link *link = &(data->links[i]);
+      if (link->id == link_id)
+      {
+         // clear pin connections
+         if (link->from_pin != RN_NO_ID) {
+            RN_Pin *from = rn_graph_get_pin(data, link->from_pin);
+            if (from->link_id == link_id)
+            {
+               from->link_id = RN_NO_ID;
+            }
+         }
+         if (link->to_pin != RN_NO_ID) {
+            RN_Pin *to = rn_graph_get_pin(data, link->to_pin);
+            if (to->link_id == link_id)
+            {
+               to->link_id = RN_NO_ID;
+            }
+         }
+
+         // remove link by shifting array left
+         for (int j = i; j + 1 < data->link_count; ++j)
+         {
+            data->links[j] = data->links[j + 1];
+         }
+         data->link_count--;
+
+         return;
+      }
+   }
 } // >>>
 
 static Vector2 rn_pin_calc_world_pos(RN_GraphData *data, RN_Pin *p) // <<<
@@ -233,7 +317,7 @@ static void rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link
    RN_Pin *from = rn_graph_get_pin(data, link->from_pin);
    RN_Pin *to   = rn_graph_get_pin(data, link->to_pin);
 
-   if (!from || !to)
+   if ((!from || !to) || (link->id == draw->ui->link_floating))
    {
       return;
    }
@@ -252,6 +336,38 @@ static bool rn_pin_is_type_compatible(RN_PinType a, RN_PinType b) // <<<
    }
 
    return a == b;
+} // >>>
+
+static bool rn_pin_has_link(RN_GraphData *data, RN_Id pin_id) // <<<
+{
+   for (int i = 0; i < data->pin_count; i++)
+   {
+      RN_Pin *p = &data->pins[i];
+      if ((p->id == pin_id) && (p->link_id != RN_NO_ID))
+      {
+         return true;
+      }
+   }
+   return false;
+} // >>>
+
+static bool rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirection dir)
+{
+   RN_Pin *p = rn_graph_get_pin(data, pin_id);
+   return (p->direction == dir);
+}
+
+static RN_Id rn_pin_get_link(RN_GraphData *data, RN_Id pin_id) // <<<
+{
+   for (int i = 0; i < data->pin_count; i++)
+   {
+      RN_Pin *p = &data->pins[i];
+      if ((p->id == pin_id) && (p->link_id != RN_NO_ID))
+      {
+         return p->link_id;
+      }
+   }
+   return RN_NO_ID;
 } // >>>
 
 static RN_Id rn_node_at_pos(RN_GraphData *data, Vector2 pos) // <<<
@@ -359,8 +475,16 @@ static void rn_ui_update_idle(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
    {
       if (ui->pin_hovered != RN_NO_ID)
       {
-         ui->state      = RN_UI_LINK;
-         ui->pin_active = ui->pin_hovered;
+         if (rn_pin_has_link(data, ui->pin_hovered) && rn_pin_has_direction(data, ui->pin_hovered, RN_PIN_INPUT))
+         {
+            ui->state = RN_UI_UNLINK;
+         }
+         else if (!rn_pin_has_link(data, ui->pin_hovered) && rn_pin_has_direction(data, ui->pin_hovered, RN_PIN_OUTPUT))
+         {
+            ui->state = RN_UI_LINK;
+         }
+
+         ui->pin_clicked = ui->pin_hovered;
       }
       else if (ui->node_hovered != RN_NO_ID)
       {
@@ -406,11 +530,44 @@ static void rn_ui_update_link(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
 
       if (target_pin != RN_NO_ID)
       {
-         rn_graph_add_link(data, ui->pin_active, target_pin);
+         rn_graph_add_link(data, ui->pin_clicked, target_pin);
       }
 
-      ui->pin_active = RN_NO_ID;
-      ui->state = RN_UI_IDLE;
+      ui->pin_clicked = RN_NO_ID;
+      ui->state       = RN_UI_IDLE;
+   }
+} // >>>
+
+static void rn_ui_update_unlink(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <<<
+{
+   Vector2 m = rn_view_screen_to_world(view, GetMousePosition());
+
+   if (ui->pin_fixed == RN_NO_ID)
+   {
+      RN_Id link_id     = rn_pin_get_link(data, ui->pin_clicked);
+      RN_Link *link     = rn_graph_get_link(data, link_id);
+      ui->link_floating = link_id;
+      ui->pin_fixed     = link->from_pin;
+   }
+
+   if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+   {
+      RN_Id release_target = rn_pin_at_pos(data, m, 6.0f); // releasing at background or in_pin
+      RN_Id link_id        = rn_pin_get_link(data, ui->pin_clicked);
+
+      if (release_target == RN_NO_ID)
+      {
+         rn_graph_remove_link(data, link_id);
+      }
+      else
+      {
+         rn_graph_update_link(data, link_id, release_target);
+      }
+
+      ui->pin_clicked   = RN_NO_ID;
+      ui->pin_fixed     = RN_NO_ID;
+      ui->link_floating = RN_NO_ID;
+      ui->state         = RN_UI_IDLE;
    }
 } // >>>
 
@@ -449,10 +606,10 @@ static void rn_ui_update_zoom(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
    // Adjust Pan so the point under mouse remains stationary
    // New Offset = MouseScreen - (MouseWorld * NewZoom)
    Vector2 mouse_screen = GetMousePosition();
-   view->pan = Vector2Subtract(mouse_screen, Vector2Scale(mouse_world, view->zoom));
+   view->pan            = Vector2Subtract(mouse_screen, Vector2Scale(mouse_world, view->zoom));
 
    ui->mouse_wheel = 0.0f;
-   ui->state = RN_UI_IDLE;
+   ui->state       = RN_UI_IDLE;
 } // >>>
 // >>>
 
@@ -691,9 +848,20 @@ void rn_view_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    // Draw the connection line while dragging
-   if (draw->ui->state == RN_UI_LINK && draw->ui->pin_active != RN_NO_ID)
+   if (draw->ui->state == RN_UI_LINK && draw->ui->pin_clicked != RN_NO_ID)
    {
-      RN_Pin *p = rn_graph_get_pin(data, draw->ui->pin_active);
+      RN_Pin *p = rn_graph_get_pin(data, draw->ui->pin_clicked);
+      if (p)
+      {
+         Vector2 start = rn_pin_calc_world_pos(data, p);
+         Vector2 end   = rn_view_screen_to_world(draw->view, GetMousePosition());
+
+         DrawLineBezier(start, end, draw->style->link_thickness, draw->style->link_connecting);
+      }
+   }
+   else if (draw->ui->state == RN_UI_UNLINK && draw->ui->pin_fixed != RN_NO_ID)
+   {
+      RN_Pin *p = rn_graph_get_pin(data, draw->ui->pin_fixed);
       if (p)
       {
          Vector2 start = rn_pin_calc_world_pos(data, p);
@@ -740,6 +908,7 @@ void rn_ui_update(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data) // <
        case RN_UI_IDLE:    rn_ui_update_idle(ui, view, data);    break;
        case RN_UI_MOVE:    rn_ui_update_move(ui, view, data);    break;
        case RN_UI_LINK:    rn_ui_update_link(ui, view, data);    break;
+       case RN_UI_UNLINK:  rn_ui_update_unlink(ui, view, data);  break;
        case RN_UI_ZOOM:    rn_ui_update_zoom(ui, view, data);    break;
        case RN_UI_PAN:     rn_ui_update_pan(ui, view, data);     break;
     }
