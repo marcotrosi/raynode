@@ -13,6 +13,7 @@ static        void  rn_draw_text(RN_DrawContext *draw, const char *text, Vector2
 
 static void         rn_view_select_node(RN_GraphView *view, RN_Id id, bool multi);
 static void         rn_view_clear_selection(RN_GraphView *view);
+static bool         rn_view_node_is_selected(RN_GraphView *view, RN_Id id);
 static Vector2      rn_view_screen_to_world(RN_GraphView *view, Vector2 screen_pos);
 
 static void         rn_ui_update_idle  (RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
@@ -34,7 +35,6 @@ static void         rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphVie
 static int          rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir);
 static void         rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
 static void         rn_node_draw_pins(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
-static void         rn_node_draw_highlight(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
 static RN_Id        rn_node_at_pos(RN_GraphData *data, Vector2 pos);
 
 static Vector2      rn_pin_calc_world_pos(RN_GraphData *data, RN_Pin *p);
@@ -217,7 +217,7 @@ static Vector2 rn_pin_calc_world_pos(RN_GraphData *data, RN_Pin *p) // <<<
    for (int i = 0; i < data->pin_count; i++)
    {
       RN_Pin *q = &data->pins[i];
-      if (q->node_id == n->id && q->direction == p->direction)
+      if ((q->node_id == n->id) && (q->direction == p->direction))
       {
          if (q->id == p->id)
          {
@@ -274,21 +274,31 @@ static RN_Link *rn_graph_get_link(RN_GraphData *data, RN_Id link_id) // <<<
 
 static void rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
 {
-   Rectangle node_rec = { n->x, n->y, n->width, n->height };
-   int segments = 6;
+   int   segments              = 12;
+   float node_height           = n->height;
+   Color border_color          = draw->style->node_border;
+   float border_thickness      = draw->style->node_border_thickness;
+   float titlebar_height       = draw->style->font_size * 1.5f; // 50% more than the font size
+   float title_y_offset        = (titlebar_height - draw->style->font_size) * 0.5f;
+   float node_roundness        = draw->style->node_radius / (fminf(n->width, node_height                    ) * 0.5f);
+   float nodecontent_roundness = draw->style->node_radius / (fminf(n->width, (node_height - titlebar_height)) * 0.5f);
 
-   DrawRectangleRounded     (node_rec, draw->style->node_radius, segments, draw->style->node_bg    );
-   /* DrawRectangleRoundedLines(node_rec, draw->style->node_radius, segments, draw->style->node_border); */
+   Rectangle node_rec          = {n->x, n->y                  , n->width, node_height                  };
+   Rectangle nodecontent_rec   = {n->x, n->y + titlebar_height, n->width, node_height - titlebar_height};
+   Rectangle coverup_rec       = {n->x, n->y + titlebar_height, n->width, draw->style->node_radius     };
 
-   rn_draw_text(draw, n->label, (Vector2){n->x + 8, n->y + 6}, draw->style->node_title_fg);
-} // >>>
+   DrawRectangleRounded(node_rec       , node_roundness       , segments, draw->style->node_title_bg);
+   DrawRectangleRounded(nodecontent_rec, nodecontent_roundness, segments, draw->style->node_bg      );
+   DrawRectangleRec    (coverup_rec    ,                                  draw->style->node_bg      );
 
-static void rn_node_draw_highlight(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
-{
-   Rectangle node_rec = { n->x, n->y, n->width, n->height };
-   int segments = 6;
+   rn_draw_text(draw, n->label, (Vector2){n->x + 8, n->y + title_y_offset}, draw->style->node_title_fg);
 
-   DrawRectangleRoundedLinesEx(node_rec, draw->style->node_radius, segments, draw->style->node_highlight_thickness, draw->style->node_highlight);
+   if (rn_view_node_is_selected(draw->view, n->id))
+   {
+      border_color     = draw->style->node_highlight;
+      border_thickness = draw->style->node_highlight_thickness;
+   }
+   DrawRectangleRoundedLinesEx(node_rec, node_roundness, segments, border_thickness, border_color);
 } // >>>
 
 static void rn_node_draw_pins(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
@@ -351,11 +361,11 @@ static bool rn_pin_has_link(RN_GraphData *data, RN_Id pin_id) // <<<
    return false;
 } // >>>
 
-static bool rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirection dir)
+static bool rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirection dir) // <<<
 {
    RN_Pin *p = rn_graph_get_pin(data, pin_id);
    return (p->direction == dir);
-}
+} // >>>
 
 static RN_Id rn_pin_get_link(RN_GraphData *data, RN_Id pin_id) // <<<
 {
@@ -443,6 +453,21 @@ static void rn_view_clear_selection(RN_GraphView *view) // <<<
    // We can rely on rn_ui_free to clean up the actual pointer later.
    view->selection_count = 0;
 } // >>>
+
+static bool rn_view_node_is_selected(RN_GraphView *view, RN_Id id)
+{
+   if (view->selection_count > 0)
+   {
+      for (int i=0; i < view->selection_count; i++)
+      {
+         if (view->selection[i] == id)
+         {
+            return true;
+         }
+      }
+   }
+   return false;
+}
 
 static Vector2 rn_view_screen_to_world(RN_GraphView *view, Vector2 screen_pos) // <<<
 {
@@ -594,14 +619,7 @@ static void rn_ui_update_zoom(RN_UIContext *ui, RN_GraphView *view, RN_GraphData
 
    // Apply zoom
    view->zoom += ui->mouse_wheel * 0.1f;
-   if (view->zoom < 0.1f)
-   {
-      view->zoom = 0.1f;
-   }
-   else if (view->zoom > 4.0f)
-   {
-      view->zoom = 4.0f;
-   }
+   view->zoom  = Clamp(view->zoom, 0.4f, 4.0f);
 
    // Adjust Pan so the point under mouse remains stationary
    // New Offset = MouseScreen - (MouseWorld * NewZoom)
@@ -690,8 +708,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
       case RN_THEME_DARK_DARK:
          {
             // geometry
-            st->node_radius              = 0.1f;
-            st->node_border_thickness    = 1.0f;
+            st->node_radius              = 10.0f;
+            st->node_border_thickness    = 1.5f;
             st->node_highlight_thickness = 2.0f;
             st->pin_radius               = 5.0f;
             st->link_thickness           = 2.0f;
@@ -699,9 +717,9 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             // colors
             st->world_bg                 = RN_GRAY1;
             st->node_bg                  = RN_GRAY2;
-            st->node_border              = RN_BLACK;
+            st->node_border              = RN_GRAY4;
             st->node_highlight           = RN_HONEY;
-            st->node_title_bg            = MAROON;
+            st->node_title_bg            = RN_ROYAL;
             st->node_title_fg            = RN_GRAY8;
             st->pin_in                   = RN_AZURE;
             st->pin_out                  = ORANGE;
@@ -718,8 +736,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
       case RN_THEME_LIGHT_DARK:
          {
             // geometry
-            st->node_radius              = 0.1f;
-            st->node_border_thickness    = 1.0f;
+            st->node_radius              = 10.0f;
+            st->node_border_thickness    = 1.5f;
             st->node_highlight_thickness = 2.0f;
             st->pin_radius               = 5.0f;
             st->link_thickness           = 2.0f;
@@ -746,8 +764,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
       case RN_THEME_DARK_LIGHT:
          {
             // geometry
-            st->node_radius              = 0.1f;
-            st->node_border_thickness    = 1.0f;
+            st->node_radius              = 10.0f;
+            st->node_border_thickness    = 1.5f;
             st->node_highlight_thickness = 2.0f;
             st->pin_radius               = 5.0f;
             st->link_thickness           = 2.0f;
@@ -774,8 +792,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
       case RN_THEME_LIGHT_LIGHT:
          {
             // geometry
-            st->node_radius              = 0.1f;
-            st->node_border_thickness    = 1.0f;
+            st->node_radius              = 10.0f;
+            st->node_border_thickness    = 1.5f;
             st->node_highlight_thickness = 2.0f;
             st->pin_radius               = 5.0f;
             st->link_thickness           = 2.0f;
@@ -891,14 +909,7 @@ void rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 void rn_view_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
-   if (draw->view->selection_count > 0)
-   {
-      for (int i = 0; i < draw->view->selection_count; i++)
-      {
-         RN_Node *n = rn_graph_get_node(data, draw->view->selection[i]);
-         rn_node_draw_highlight(draw, data, n);
-      }
-   }
+   // TODO: will I need this again?
 } // >>>
 
 void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
