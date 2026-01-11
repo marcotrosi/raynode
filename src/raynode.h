@@ -156,7 +156,6 @@ typedef struct
    RN_PinType       type;
    int              node_id;     // owner
    int              link_id;     // RN_NO_ID if unconnected (or allow multi later)
-   float            x, y;        // pin position local to node
 } RN_Pin;
 
 typedef struct
@@ -164,11 +163,11 @@ typedef struct
    RN_Id       id;
    const char *type;     // "Blur", "FFmpegFilter", etc.
    const char *label;    // user-visible
-   float       x, y;     // canvas position
+   float       x, y;     // world position
    float       width, height;
-   RN_Pin     *pins;
-   int         pin_count;
    void       *userdata; // Lua / backend-specific payload
+   int         pin_in_count;
+   int         pin_out_count;
 } RN_Node;
 
 typedef struct
@@ -211,12 +210,41 @@ typedef struct
 
 typedef struct
 {
-   RN_Id    *selection;
-   int       selection_count;
-   int       selection_capacity;
+   RN_Id     node_id;
+   Rectangle node_rec;
+   float     node_roundness;
+   Rectangle body_rec;
+   float     body_roundness;
+   Rectangle coverup_rec;
+   int       segments;
+   float     title_x;
+   float     title_y;
+   float     title_height;
+} RN_NodeLayout;
 
-   Vector2   pan;
-   float     zoom;
+typedef struct
+{
+   RN_Id   pin_id;
+   Vector2 world_pos;
+} RN_PinLayout;
+
+typedef struct
+{
+   RN_Id         *selection;
+   int            selection_count;
+   int            selection_capacity;
+
+   RN_NodeLayout *node_layouts;
+   int            node_layout_count;
+   int            node_layout_capacity;
+
+   RN_PinLayout  *pin_layouts;
+   int            pin_layout_count;
+   int            pin_layout_capacity;
+
+   Vector2        pan;
+   float          zoom;
+
 } RN_GraphView;
 
 typedef struct
@@ -226,6 +254,7 @@ typedef struct
     float node_border_thickness;
     float node_highlight_thickness;
     float pin_radius;
+    float pin_spacing;
     float link_thickness;
 
     // colors
@@ -265,10 +294,11 @@ typedef struct
 // prototypes <<<
 extern RN_UIContext * rn_ui_new(void);
 extern void           rn_ui_free(RN_UIContext *ui);
-extern void           rn_ui_update(RN_UIContext *ui, RN_GraphView *view, RN_GraphData *data);
+extern void           rn_ui_update(RN_DrawContext *draw, RN_GraphData *data);
 
 extern RN_GraphView * rn_view_new(void);
 extern void           rn_view_free(RN_GraphView *view);
+extern void           rn_view_update(RN_DrawContext *draw, RN_GraphData *data);
 
 extern RN_GraphData * rn_graph_new(void);
 extern void           rn_graph_free(RN_GraphData *data);

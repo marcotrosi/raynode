@@ -36,13 +36,14 @@ int main(void)
 
    while(!WindowShouldClose())
    {
-      rn_ui_update(ui, gv, gd);
+      rn_view_update(&dc, gd);
+      rn_ui_update(&dc, gd);
 
       BeginDrawing();
          ClearBackground(dc.style->world_bg);
          BeginMode2D((Camera2D){.offset=gv->pan, .zoom=gv->zoom});
             rn_graph_draw(&dc, gd);
-            rn_view_draw (&dc, gd);
+            /* rn_view_draw (&dc, gd); */
             rn_ui_draw   (&dc, gd);
          EndMode2D();
       EndDrawing();
