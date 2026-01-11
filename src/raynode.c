@@ -48,7 +48,7 @@ static bool            rn_pin_has_link(RN_GraphData *data, RN_Id pin_id);
 static bool            rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirection dir);
 static RN_Id           rn_pin_get_link(RN_GraphData *data, RN_Id pin_id);
 static RN_Id           rn_pin_at_pos(RN_DrawContext *draw, RN_GraphData *data, Vector2 pos, float radius);
-static void            rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin *pin, RN_PinLayout *layout);
+static void            rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin *pin, RN_PinLayout *layout, int pin_idx);
 static void            rn_pin_draw(RN_DrawContext *draw, RN_Pin *p);
 
 static void            rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link);
@@ -251,6 +251,8 @@ static RN_PinLayout * rn_view_get_pin_layout(RN_GraphView *view, RN_Id pin_id) /
 
 static RN_Node *rn_graph_get_node(RN_GraphData *data, RN_Id node_id) // <<<
 {
+   if (node_id == RN_NO_ID) return NULL;
+
    for (int i = 0; i < data->node_count; i++)
    {
       if (data->nodes[i].id == node_id)
@@ -373,15 +375,8 @@ static bool rn_pin_is_type_compatible(RN_PinType a, RN_PinType b) // <<<
 
 static bool rn_pin_has_link(RN_GraphData *data, RN_Id pin_id) // <<<
 {
-   for (int i = 0; i < data->pin_count; i++)
-   {
-      RN_Pin *p = &data->pins[i];
-      if ((p->id == pin_id) && (p->link_id != RN_NO_ID))
-      {
-         return true;
-      }
-   }
-   return false;
+   RN_Pin *p = rn_graph_get_pin(data, pin_id);
+   return (p && p->link_id != RN_NO_ID);
 } // >>>
 
 static bool rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirection dir) // <<<
@@ -392,15 +387,8 @@ static bool rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirecti
 
 static RN_Id rn_pin_get_link(RN_GraphData *data, RN_Id pin_id) // <<<
 {
-   for (int i = 0; i < data->pin_count; i++)
-   {
-      RN_Pin *p = &data->pins[i];
-      if ((p->id == pin_id) && (p->link_id != RN_NO_ID))
-      {
-         return p->link_id;
-      }
-   }
-   return RN_NO_ID;
+   RN_Pin *p = rn_graph_get_pin(data, pin_id);
+   return p ? p->link_id : RN_NO_ID;
 } // >>>
 
 static RN_Id rn_node_at_pos(RN_GraphData *data, Vector2 pos) // <<<
@@ -444,15 +432,21 @@ static RN_Id rn_pin_at_pos(RN_DrawContext *draw, RN_GraphData *data, Vector2 pos
    return RN_NO_ID;
 } // >>>
 
-static void rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin *pin, RN_PinLayout *layout) // <<<
+static void rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin *pin, RN_PinLayout *layout, int pin_idx) // <<<
 {
-   RN_Node       * node        = rn_graph_get_node(data, pin->node_id);
-   RN_NodeLayout * node_layout = rn_view_get_node_layout(draw->view, pin->node_id);
+   RN_NodeLayout *nl = rn_view_get_node_layout(draw->view, pin->node_id);
+   if (!nl) return;
 
-   // pin pos x IS node pos x for inputs, and x+ node_width for output
-   // pin pos y IS node pos y + titlebar height + (pin number * font size) + ((pin number - 1)*spacing)
-   layout->world_pos = (Vector2){0.0, 0.0};
+   // Vertical Math: Title + Top Padding + (Index * Row Height) + Half Row for centering
+   float row_h = draw->style->font_size + draw->style->pin_spacing;
+
+   float y_offset = nl->title_height + draw->style->pin_spacing + (pin_idx * row_h) + (draw->style->font_size * 0.5f);
+
+   // Horizontal Math: Left side for inputs, right side for outputs
+   float x = (pin->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
+
    layout->pin_id    = pin->id;
+   layout->world_pos = (Vector2){ x, nl->node_rec.y + y_offset };
 } // >>>
 
 static void rn_pin_draw(RN_DrawContext *draw, RN_Pin *p) // <<<
@@ -726,10 +720,12 @@ RN_GraphView * rn_view_new(void) // <<<
 
 void rn_view_free(RN_GraphView *view) // <<<
 {
-   if (!view)
-   {
-      return;
-   }
+   if (!view) return;
+   
+   if (view->selection)    free(view->selection);
+   if (view->node_layouts) free(view->node_layouts);
+   if (view->pin_layouts)  free(view->pin_layouts);
+   
    free(view);
 } // >>>
 
@@ -1030,41 +1026,27 @@ void rn_view_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
    draw->view->pin_layout_count = data->pin_count;
    if (draw->view->pin_layout_capacity < data->pin_count)
    {
-      draw->view->pin_layouts = realloc( draw->view->pin_layouts, sizeof(RN_PinLayout) * data->pin_count);
+      draw->view->pin_layouts = realloc(draw->view->pin_layouts, sizeof(RN_PinLayout) * data->pin_count);
       draw->view->pin_layout_capacity = data->pin_count;
    }
 
+   // Track which pin index we are at for each node to calculate Y offset
    int *in_index  = calloc(data->node_count, sizeof(int));
    int *out_index = calloc(data->node_count, sizeof(int));
 
    for (int i = 0; i < data->pin_count; i++)
    {
-      RN_Pin       *p  = &data->pins[i];
-      RN_PinLayout *pl = &draw->view->pin_layouts[i];
+      RN_Pin *p = &data->pins[i];
+      int node_idx = rn_graph_get_node_index(data, p->node_id);
 
-      RN_Node       *n  = rn_graph_get_node(data, p->node_id);
-      RN_NodeLayout *nl = rn_view_get_node_layout(draw->view, p->node_id);
+      // Determine if this is the 0th, 1st, 2nd... pin for this node/direction
+      int current_idx = (p->direction == RN_PIN_INPUT) ? in_index[node_idx]++ : out_index[node_idx]++;
 
-      int node_index = rn_graph_get_node_index(data, p->node_id);
-
-      int pin_idx;
-      if (p->direction == RN_PIN_INPUT)
-         pin_idx = in_index[node_index]++;
-      else
-         pin_idx = out_index[node_index]++;
-
-      float row_h = draw->style->font_size + draw->style->pin_spacing;
-
-      float y = nl->title_height +
-         draw->style->pin_spacing +      // Top Margin
-         (pin_idx * row_h) +             // Row Offset
-         (draw->style->font_size * 0.5f);// Center in row
-                                             //
-      float x = (p->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
-
-      pl->world_pos = (Vector2){ x, nl->node_rec.y + y };
-      pl->pin_id    = p->id;
+      rn_pin_calc_layout(draw, data, p, &draw->view->pin_layouts[i], current_idx);
    }
+
+   free(in_index);
+   free(out_index);
    // >>>
 
 } // >>>
