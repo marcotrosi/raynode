@@ -216,6 +216,10 @@ void rn_graph_remove_link(RN_GraphData *data, RN_Id link_id) // <<<
 static Vector2 rn_view_get_pin_pos(RN_GraphView *view, RN_Id pin_id) // <<<
 {
    RN_PinLayout *pin_layout = rn_view_get_pin_layout(view, pin_id);
+   if (!pin_layout)
+   {
+       return (Vector2){0, 0};
+   }
    return pin_layout->world_pos;
 } // >>>
 
@@ -323,8 +327,9 @@ static void rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) /
 
 static void rn_node_draw_title(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout) // <<<
 {
+   Vector2 text_pos = { layout->node_rec.x + layout->title_x, layout->node_rec.y + layout->title_y };
    DrawRectangleRounded(layout->node_rec, layout->node_roundness, layout->segments, draw->style->node_title_bg);
-   rn_draw_text(draw, n->label, (Vector2){n->x + layout->title_x, n->y + layout->title_y}, draw->style->node_title_fg);
+   rn_draw_text(draw, n->label, text_pos, draw->style->node_title_fg);
 } // >>>
 
 static void rn_node_draw_body(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout) // <<<
@@ -1048,8 +1053,13 @@ void rn_view_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
       else
          pin_idx = out_index[node_index]++;
 
-      float y = nl->title_height + ((pin_idx+1) * ((draw->style->font_size) + draw->style->pin_spacing));
+      float row_h = draw->style->font_size + draw->style->pin_spacing;
 
+      float y = nl->title_height +
+         draw->style->pin_spacing +      // Top Margin
+         (pin_idx * row_h) +             // Row Offset
+         (draw->style->font_size * 0.5f);// Center in row
+                                             //
       float x = (p->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
 
       pl->world_pos = (Vector2){ x, nl->node_rec.y + y };
