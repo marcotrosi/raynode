@@ -526,7 +526,7 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    Vector2 m_screen       = GetMousePosition();
    Vector2 m              = rn_view_screen_to_world(draw->view, m_screen);
-   draw->ui->pin_hovered  = rn_pin_at_pos(draw, data, m, 6.0f);
+   draw->ui->pin_hovered  = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
    draw->ui->node_hovered = (draw->ui->pin_hovered == RN_NO_ID) ? rn_node_at_pos(data, m) : RN_NO_ID;
    draw->ui->mouse_wheel  = GetMouseWheelMove();
 
@@ -582,10 +582,12 @@ static void rn_ui_update_move(RN_DrawContext *draw, RN_GraphData *data) // <<<
 static void rn_ui_update_link(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    Vector2 m = rn_view_screen_to_world(draw->view, GetMousePosition());
+   float hit_radius = (draw->style->font_size * 0.5f);
+   draw->ui->pin_hovered = rn_pin_at_pos(draw, data, m, hit_radius);
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
-      RN_Id target_pin = rn_pin_at_pos(draw, data, m, 6.0f);
+      RN_Id target_pin = rn_pin_at_pos(draw, data, m, hit_radius);
 
       if (target_pin != RN_NO_ID)
       {
@@ -600,6 +602,7 @@ static void rn_ui_update_link(RN_DrawContext *draw, RN_GraphData *data) // <<<
 static void rn_ui_update_unlink(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    Vector2 m = rn_view_screen_to_world(draw->view, GetMousePosition());
+   draw->ui->pin_hovered = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
 
    if (draw->ui->pin_fixed == RN_NO_ID)
    {
@@ -611,7 +614,7 @@ static void rn_ui_update_unlink(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
-      RN_Id release_target = rn_pin_at_pos(draw, data, m, 6.0f); // releasing at background or in_pin
+      RN_Id release_target = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f)); // releasing at background or in_pin
       RN_Id link_id        = rn_pin_get_link(data, draw->ui->pin_clicked);
 
       if (release_target == RN_NO_ID)
@@ -966,12 +969,22 @@ void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
       Vector2 start = rn_view_get_pin_pos(draw->view, draw->ui->pin_clicked);
       Vector2 end   = rn_view_screen_to_world(draw->view, GetMousePosition());
 
+      if(draw->ui->pin_hovered != RN_NO_ID)
+      {
+         end = rn_view_get_pin_pos(draw->view, draw->ui->pin_hovered);
+      }
+
       DrawLineBezier(start, end, draw->style->link_thickness, draw->style->link_connecting);
    }
    else if (draw->ui->state == RN_UI_UNLINK && draw->ui->pin_fixed != RN_NO_ID)
    {
       Vector2 start = rn_view_get_pin_pos(draw->view, draw->ui->pin_fixed);
       Vector2 end   = rn_view_screen_to_world(draw->view, GetMousePosition());
+
+      if(draw->ui->pin_hovered != RN_NO_ID)
+      {
+         end = rn_view_get_pin_pos(draw->view, draw->ui->pin_hovered);
+      }
 
       DrawLineBezier(start, end, draw->style->link_thickness, draw->style->link_connecting);
    }
