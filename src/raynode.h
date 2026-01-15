@@ -124,7 +124,8 @@ typedef enum
     RN_UI_LINK,
     RN_UI_UNLINK,
     RN_UI_ZOOM,
-    RN_UI_PAN
+    RN_UI_PAN,
+    RN_UI_NODE
 } RN_UIState;
 
 typedef enum
@@ -197,8 +198,11 @@ typedef struct
 
    Vector2    mouse_prev_pos;
    float      mouse_wheel;
+   double     mouse_last_click_time;
 
    RN_Id      node_hovered;
+   RN_Id      node_clicked;
+   RN_Id      node_last_clicked;
 
    RN_Id      pin_hovered;
    RN_Id      pin_clicked;
@@ -206,11 +210,13 @@ typedef struct
 
    RN_Id      link_floating;
 
+
 } RN_UIContext;
 
 typedef struct
 {
    RN_Id     node_id;
+   bool      node_is_closed;
    Rectangle node_rec;
    float     node_roundness;
    Rectangle body_rec;
@@ -220,6 +226,7 @@ typedef struct
    float     title_x;
    float     title_y;
    float     title_height;
+   float     pin_spacing;
 } RN_NodeLayout;
 
 typedef struct
@@ -254,7 +261,8 @@ typedef struct
     float node_border_thickness;
     float node_highlight_thickness;
     float pin_radius;
-    float pin_spacing;
+    float pin_spacing_open;
+    float pin_spacing_closed;
     float link_thickness;
 
     // colors

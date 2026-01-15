@@ -2,7 +2,7 @@
 #include "raylib.h"
 #include "raymath.h"
 
-#include <stdio.h>
+/* #include <stdio.h> */
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +25,7 @@ static void            rn_ui_update_link  (RN_DrawContext *draw, RN_GraphData *d
 static void            rn_ui_update_unlink(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_pan   (RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_zoom  (RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_update_node  (RN_DrawContext *draw, RN_GraphData *data);
 
 static RN_Node *       rn_graph_get_node(RN_GraphData *data, RN_Id node_id);
 static int             rn_graph_get_node_index(RN_GraphData *data, RN_Id node_id);
@@ -301,26 +302,49 @@ static RN_Link *rn_graph_get_link(RN_GraphData *data, RN_Id link_id) // <<<
 
 static void rn_node_calc_layout(RN_DrawContext *draw, RN_Node *n, RN_NodeLayout *layout) // <<<
 {
-   float title_height = draw->style->font_size * 1.5f; // 50% more than the font size
+   if(layout->node_is_closed)
+   {
+      float pin_spacing  = draw->style->pin_spacing_closed;
 
-   n->height = title_height + (fmaxf(n->pin_in_count, n->pin_out_count) * (draw->style->font_size + draw->style->pin_spacing)) + draw->style->pin_spacing;
+      n->height = (fmaxf(n->pin_in_count, n->pin_out_count) * ((draw->style->pin_radius * 2.0f) + pin_spacing)) + pin_spacing;
 
-   layout->node_id         = n->id;
-   layout->node_rec        = (Rectangle){n->x, n->y, n->width, n->height};
-   layout->node_roundness  = draw->style->node_radius / (fminf(n->width, n->height) * 0.5f);
-   layout->body_rec        = (Rectangle){n->x, n->y + title_height, n->width, n->height - title_height};
-   layout->body_roundness  = draw->style->node_radius / (fminf(n->width, (n->height - title_height)) * 0.5f);
-   layout->coverup_rec     = (Rectangle){n->x, n->y + title_height, n->width, draw->style->node_radius},
-   layout->segments        = 12;
-   layout->title_x         = 8.0f;
-   layout->title_y         = (title_height - draw->style->font_size) * 0.5f;
-   layout->title_height    = title_height;
+      layout->node_rec        = (Rectangle){n->x, n->y, n->width, n->height};
+      layout->node_roundness  = draw->style->node_radius / (fminf(n->width, n->height) * 0.5f);
+      /* layout->body_rec        = (Rectangle){n->x, n->y + title_height, n->width, n->height - title_height}; */
+      /* layout->body_roundness  = draw->style->node_radius / (fminf(n->width, (n->height - title_height)) * 0.5f); */
+      /* layout->coverup_rec     = (Rectangle){n->x, n->y + title_height, n->width, draw->style->node_radius}; */
+      layout->title_x         = 30.0f;
+      layout->title_y         = (n->height*0.5) - (draw->style->font_size * 0.5f);
+      layout->title_height    = n->height;
+      layout->pin_spacing     = pin_spacing;
+   }
+   else
+   {
+      float title_height = draw->style->font_size * 1.5f; // 50% more than the font size
+      float pin_spacing  = draw->style->pin_spacing_open;
+
+      n->height = title_height + (fmaxf(n->pin_in_count, n->pin_out_count) * (draw->style->font_size + pin_spacing)) + pin_spacing;
+
+      layout->node_rec        = (Rectangle){n->x, n->y, n->width, n->height};
+      layout->node_roundness  = draw->style->node_radius / (fminf(n->width, n->height) * 0.5f);
+      layout->body_rec        = (Rectangle){n->x, n->y + title_height, n->width, n->height - title_height};
+      layout->body_roundness  = draw->style->node_radius / (fminf(n->width, (n->height - title_height)) * 0.5f);
+      layout->coverup_rec     = (Rectangle){n->x, n->y + title_height, n->width, draw->style->node_radius};
+      layout->title_x         = 8.0f;
+      layout->title_y         = (title_height - draw->style->font_size) * 0.5f;
+      layout->title_height    = title_height;
+      layout->pin_spacing     = pin_spacing;
+   }
+
+   layout->node_id  = n->id;
+   layout->segments = 12;
 
 } // >>>
 
 static void rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
 {
    RN_NodeLayout * node_layout = rn_view_get_node_layout(draw->view, n->id);
+   if(!node_layout) return;
 
    rn_node_draw_title(draw, data, n, node_layout);
    rn_node_draw_body (draw, data, n, node_layout);
@@ -339,8 +363,11 @@ static void rn_node_draw_body(RN_DrawContext *draw, RN_GraphData *data, RN_Node 
    Color border_color     = draw->style->node_border;
    float border_thickness = draw->style->node_border_thickness;
 
-   DrawRectangleRounded(layout->body_rec, layout->body_roundness, layout->segments, draw->style->node_bg);
-   DrawRectangleRec(layout->coverup_rec, draw->style->node_bg);
+   if(!layout->node_is_closed)
+   {
+      DrawRectangleRounded(layout->body_rec, layout->body_roundness, layout->segments, draw->style->node_bg);
+      DrawRectangleRec(layout->coverup_rec, draw->style->node_bg);
+   }
 
    if (rn_view_node_is_selected(draw->view, n->id))
    {
@@ -437,16 +464,30 @@ static void rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin 
    RN_NodeLayout *nl = rn_view_get_node_layout(draw->view, pin->node_id);
    if (!nl) return;
 
-   // Vertical Math: Title + Top Padding + (Index * Row Height) + Half Row for centering
-   float row_h = draw->style->font_size + draw->style->pin_spacing;
+   if(nl->node_is_closed)
+   {
+      // Vertical Math: Title + Top Padding + (Index * Row Height) + Half Row for centering
+      float row_h = (draw->style->pin_radius*2.0f) + nl->pin_spacing;
 
-   float y_offset = nl->title_height + draw->style->pin_spacing + (pin_idx * row_h) + (draw->style->font_size * 0.5f);
+      float y_offset = nl->pin_spacing + (pin_idx * row_h) + draw->style->pin_radius;
 
-   // Horizontal Math: Left side for inputs, right side for outputs
-   float x = (pin->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
+      // Horizontal Math: Left side for inputs, right side for outputs
+      float x = (pin->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
+      layout->world_pos = (Vector2){ x, nl->node_rec.y + y_offset };
+   }
+   else
+   {
+      // Vertical Math: Title + Top Padding + (Index * Row Height) + Half Row for centering
+      float row_h = draw->style->font_size + nl->pin_spacing;
+
+      float y_offset = nl->title_height + nl->pin_spacing + (pin_idx * row_h) + (draw->style->font_size * 0.5f);
+
+      // Horizontal Math: Left side for inputs, right side for outputs
+      float x = (pin->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
+      layout->world_pos = (Vector2){ x, nl->node_rec.y + y_offset };
+   }
 
    layout->pin_id    = pin->id;
-   layout->world_pos = (Vector2){ x, nl->node_rec.y + y_offset };
 } // >>>
 
 static void rn_pin_draw(RN_DrawContext *draw, RN_Pin *p) // <<<
@@ -524,6 +565,7 @@ static void rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphView *view,
 
 static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
+   double now             = GetTime();
    Vector2 m_screen       = GetMousePosition();
    Vector2 m              = rn_view_screen_to_world(draw->view, m_screen);
    draw->ui->pin_hovered  = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
@@ -547,9 +589,21 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
       }
       else if (draw->ui->node_hovered != RN_NO_ID)
       {
-         rn_view_select_node(draw->view, draw->ui->node_hovered, (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)));
-         draw->ui->state          = RN_UI_MOVE;
-         draw->ui->mouse_prev_pos = m_screen;
+         if ((draw->ui->node_last_clicked == draw->ui->node_hovered) && ((now - draw->ui->mouse_last_click_time) < 0.3 /* 300ms */))
+         {
+            // DOUBLE CLICK -> toggle node collapse
+            draw->ui->node_clicked = draw->ui->node_hovered;
+            draw->ui->state        = RN_UI_NODE;
+         }
+         else
+         {
+            // SINGLE CLICK -> move node
+            rn_view_select_node(draw->view, draw->ui->node_hovered, (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)));
+            draw->ui->mouse_prev_pos        = m_screen;
+            draw->ui->node_last_clicked     = draw->ui->node_hovered;
+            draw->ui->mouse_last_click_time = now;
+            draw->ui->state                 = RN_UI_MOVE;
+         }
       }
       else
       {
@@ -666,6 +720,19 @@ static void rn_ui_update_zoom(RN_DrawContext *draw, RN_GraphData *data) // <<<
    draw->ui->mouse_wheel = 0.0f;
    draw->ui->state       = RN_UI_IDLE;
 } // >>>
+
+static void rn_ui_update_node(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   RN_NodeLayout * layout = rn_view_get_node_layout(draw->view, draw->ui->node_clicked);
+   if(!layout) return;
+
+   if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+   {
+      layout->node_is_closed = !layout->node_is_closed;
+      draw->ui->node_clicked = RN_NO_ID;
+      draw->ui->state        = RN_UI_IDLE;
+   }
+} // >>>
 // >>>
 
 // public functions <<<
@@ -751,7 +818,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_border_thickness    = 1.5f;
             st->node_highlight_thickness = 2.0f;
             st->pin_radius               = 5.0f;
-            st->pin_spacing              = 8.0f;
+            st->pin_spacing_open         = 10.0f;
+            st->pin_spacing_closed       = 4.0f;
             st->link_thickness           = 2.0f;
 
             // colors
@@ -780,7 +848,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_border_thickness    = 1.5f;
             st->node_highlight_thickness = 2.0f;
             st->pin_radius               = 5.0f;
-            st->pin_spacing              = 5.0f;
+            st->pin_spacing_open         = 10.0f;
+            st->pin_spacing_closed       = 4.0f;
             st->link_thickness           = 2.0f;
 
             // colors
@@ -809,7 +878,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_border_thickness    = 1.5f;
             st->node_highlight_thickness = 2.0f;
             st->pin_radius               = 5.0f;
-            st->pin_spacing              = 5.0f;
+            st->pin_spacing_open         = 10.0f;
+            st->pin_spacing_closed       = 4.0f;
             st->link_thickness           = 2.0f;
 
             // colors
@@ -838,7 +908,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_border_thickness    = 1.5f;
             st->node_highlight_thickness = 2.0f;
             st->pin_radius               = 5.0f;
-            st->pin_spacing              = 5.0f;
+            st->pin_spacing_open         = 10.0f;
+            st->pin_spacing_closed       = 4.0f;
             st->link_thickness           = 2.0f;
 
             // colors
@@ -1074,6 +1145,7 @@ void rn_ui_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
        case RN_UI_UNLINK:  rn_ui_update_unlink(draw, data); break;
        case RN_UI_ZOOM:    rn_ui_update_zoom  (draw, data); break;
        case RN_UI_PAN:     rn_ui_update_pan   (draw, data); break;
+       case RN_UI_NODE:    rn_ui_update_node  (draw, data); break;
     }
 } // >>>
 // >>>
