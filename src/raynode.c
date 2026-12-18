@@ -31,8 +31,11 @@ static void            rn_ui_update_move  (RN_DrawContext *draw, RN_GraphData *d
 static void            rn_ui_update_link  (RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_unlink(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_pan   (RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_update_select(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_zoom  (RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_node  (RN_DrawContext *draw, RN_GraphData *data);
+
+static Rectangle       rn_ui_get_select_rec(RN_DrawContext *draw);
 
 static RN_Node *       rn_graph_get_node(RN_GraphData *data, RN_Id node_id);
 static int             rn_graph_get_node_index(RN_GraphData *data, RN_Id node_id);
@@ -655,7 +658,16 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
    draw->ui->node_hovered = (draw->ui->pin_hovered == RN_NO_ID) ? rn_node_at_pos(data, m) : RN_NO_ID;
    draw->ui->mouse_wheel  = GetMouseWheelMove();
 
-   if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
+   bool multi = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+   bool shift = IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT);
+
+   if (IsMouseButtonPressed(MOUSE_MIDDLE_BUTTON) || (shift && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)))
+   {
+      // pan works everywhere, also on top of nodes and pins
+      draw->ui->state          = RN_UI_PAN;
+      draw->ui->mouse_prev_pos = m_screen;
+   }
+   else if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
    {
       if (draw->ui->pin_hovered != RN_NO_ID)
       {
@@ -672,8 +684,6 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
       }
       else if (draw->ui->node_hovered != RN_NO_ID)
       {
-         bool multi = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-
          if (!multi && (draw->ui->node_last_clicked == draw->ui->node_hovered) && ((now - draw->ui->mouse_last_click_time) < 0.3 /* 300ms */))
          {
             // DOUBLE CLICK -> toggle node collapse
@@ -705,9 +715,15 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
       }
       else
       {
-         rn_view_clear_selection(draw->view);
-         draw->ui->state          = RN_UI_PAN;
-         draw->ui->mouse_prev_pos = m_screen;
+         if (!multi)
+         {
+            rn_view_clear_selection(draw->view);
+         }
+         draw->ui->mouse_press_multi = multi;
+         draw->ui->mouse_press_pos   = m_screen;
+         draw->ui->mouse_dragged     = false;
+         draw->ui->node_last_clicked = RN_NO_ID;
+         draw->ui->state             = RN_UI_SELECT;
       }
    }
    else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE))
@@ -848,10 +864,46 @@ static void rn_ui_update_pan(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    draw->ui->mouse_prev_pos = m;
 
-   if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+   if (!IsMouseButtonDown(MOUSE_LEFT_BUTTON) && !IsMouseButtonDown(MOUSE_MIDDLE_BUTTON))
    {
       draw->ui->state = RN_UI_IDLE;
    }
+} // >>>
+
+static void rn_ui_update_select(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   if (Vector2Distance(GetMousePosition(), draw->ui->mouse_press_pos) > RN_DRAG_THRESHOLD)
+   {
+      draw->ui->mouse_dragged = true;
+   }
+
+   if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+   {
+      if (draw->ui->mouse_dragged)
+      {
+         Rectangle select_rec = rn_ui_get_select_rec(draw);
+
+         // selects all nodes that are touched, they don't have to be completely inside
+         for (int i = 0; i < data->node_count; i++)
+         {
+            RN_Node *n = &data->nodes[i];
+            if (CheckCollisionRecs(select_rec, (Rectangle){n->x, n->y, n->width, n->height}))
+            {
+               rn_view_select_node(draw->view, n->id, true);
+            }
+         }
+      }
+
+      draw->ui->state = RN_UI_IDLE;
+   }
+} // >>>
+
+static Rectangle rn_ui_get_select_rec(RN_DrawContext *draw) // <<<
+{
+   Vector2 a = rn_view_screen_to_world(draw->view, draw->ui->mouse_press_pos);
+   Vector2 b = rn_view_screen_to_world(draw->view, GetMousePosition());
+
+   return (Rectangle){ fminf(a.x, b.x), fminf(a.y, b.y), fabsf(a.x - b.x), fabsf(a.y - b.y) };
 } // >>>
 
 static void rn_ui_update_zoom(RN_DrawContext *draw, RN_GraphData *data) // <<<
@@ -1280,6 +1332,14 @@ void rn_view_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
+   // Draw the selection box
+   if (draw->ui->state == RN_UI_SELECT && draw->ui->mouse_dragged)
+   {
+      Rectangle select_rec = rn_ui_get_select_rec(draw);
+      DrawRectangleRec(select_rec, Fade(draw->style->node_highlight, 0.1f));
+      DrawRectangleLinesEx(select_rec, 1.0f / draw->view->zoom, draw->style->node_highlight); // always 1 pixel
+   }
+
    // Draw the connection line while dragging
    if (draw->ui->state == RN_UI_LINK && draw->ui->pin_clicked != RN_NO_ID)
    {
@@ -1391,6 +1451,7 @@ void rn_ui_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
        case RN_UI_UNLINK:  rn_ui_update_unlink(draw, data); break;
        case RN_UI_ZOOM:    rn_ui_update_zoom  (draw, data); break;
        case RN_UI_PAN:     rn_ui_update_pan   (draw, data); break;
+       case RN_UI_SELECT:  rn_ui_update_select(draw, data); break;
        case RN_UI_NODE:    rn_ui_update_node  (draw, data); break;
     }
 } // >>>

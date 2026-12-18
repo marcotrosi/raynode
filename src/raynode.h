@@ -126,6 +126,7 @@ typedef enum
     RN_UI_UNLINK,
     RN_UI_ZOOM,
     RN_UI_PAN,
+    RN_UI_SELECT,
     RN_UI_NODE
 } RN_UIState;
 
