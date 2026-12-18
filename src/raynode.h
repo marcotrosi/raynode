@@ -465,7 +465,8 @@ extern bool   rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *n
 
 extern RN_Id  rn_graph_add_node_from_type(RN_GraphData *data, RN_Pool *pool, RN_Id type_id);
 extern RN_Id  rn_graph_add_node(RN_GraphData *data, const char *type, const char *label);
-extern RN_Id  rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
+extern RN_Id  rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id); // RN_NO_ID if the pins don't fit or if it would be a loop
+extern int    rn_graph_get_run_order(RN_GraphData *data, RN_Id *node_ids); // every node comes after the nodes it depends on, needs space for node_count ids, returns the number of ids
 extern void   rn_graph_remove_node(RN_GraphData *data, RN_Id node_id); // also removes its pins and links, userdata is not freed
 extern void   rn_graph_remove_link(RN_GraphData *data, RN_Id link_id);
 
@@ -492,6 +493,8 @@ extern void   rn_param_reset(RN_GraphData *data, RN_Id param_id); // back to the
 
 extern RN_Id  rn_node_get_pin_id(RN_GraphData *data, RN_Id node_id, const char *name, RN_PinDirection dir);
 extern RN_Id  rn_node_get_param_id(RN_GraphData *data, RN_Id node_id, const char *name);
+extern RN_Id  rn_pin_get_node_id(RN_GraphData *data, RN_Id pin_id);
+extern RN_Id  rn_pin_get_source_id(RN_GraphData *data, RN_Id pin_id); // output pin that is linked to an input pin, RN_NO_ID if there is none
 extern void   rn_node_set_pos(RN_GraphData *data, RN_Id n, Vector2 pos);
 extern void   rn_node_get_pos(RN_GraphData *data, RN_Id n, Vector2 *pos);
 // >>>

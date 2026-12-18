@@ -105,6 +105,7 @@ static RN_Param *      rn_graph_get_param(RN_GraphData *data, RN_Id param_id);
 static RN_Param *      rn_graph_new_param(RN_GraphData *data, RN_Id node_id, const char *name, RN_ParamType type);
 static RN_Link *       rn_graph_get_link(RN_GraphData *data, RN_Id link_id);
 static bool            rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
+static bool            rn_graph_has_path(RN_GraphData *data, RN_Id from_node_id, RN_Id to_node_id);
 static RN_Id           rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
 static void            rn_graph_update_link(RN_GraphData *data, RN_Id link_id, RN_Id to_pin_id);
 static void            rn_graph_raise_node(RN_GraphData *data, RN_Id node_id);
@@ -210,7 +211,48 @@ static bool rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pi
       return false;
    }
 
+   if (rn_graph_has_path(data, to->node_id, from->node_id)) // the link would close a loop
+   {
+      return false;
+   }
+
    return true;
+} // >>>
+
+static bool rn_graph_has_path(RN_GraphData *data, RN_Id from_node_id, RN_Id to_node_id) // <<<
+{
+   if (from_node_id == to_node_id)
+   {
+      return true;
+   }
+
+   // mark all nodes that can be reached, until there are no new ones
+   bool *is_reached = calloc(data->node_count + 1, sizeof(bool));
+   int   from_idx   = rn_graph_get_node_index(data, from_node_id);
+   int   to_idx     = rn_graph_get_node_index(data, to_node_id);
+   bool  has_path   = false;
+   bool  is_changed = (from_idx >= 0) && (to_idx >= 0);
+
+   if (is_changed) is_reached[from_idx] = true;
+
+   while (is_changed && !has_path)
+   {
+      is_changed = false;
+      for (int i = 0; i < data->link_count; i++)
+      {
+         int source = rn_graph_get_node_index(data, rn_pin_get_node_id(data, data->links[i].from_pin));
+         int target = rn_graph_get_node_index(data, rn_pin_get_node_id(data, data->links[i].to_pin));
+         if ((source >= 0) && (target >= 0) && is_reached[source] && !is_reached[target])
+         {
+            is_reached[target] = true;
+            is_changed         = true;
+         }
+      }
+      has_path = is_reached[to_idx];
+   }
+
+   free(is_reached);
+   return has_path;
 } // >>>
 
 static RN_Id rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
@@ -3107,6 +3149,65 @@ RN_Id rn_node_get_param_id(RN_GraphData *data, RN_Id node_id, const char *name) 
       }
    }
    return RN_NO_ID;
+} // >>>
+
+RN_Id rn_pin_get_node_id(RN_GraphData *data, RN_Id pin_id) // <<<
+{
+   RN_Pin *p = rn_graph_get_pin(data, pin_id);
+   return p ? p->node_id : RN_NO_ID;
+} // >>>
+
+RN_Id rn_pin_get_source_id(RN_GraphData *data, RN_Id pin_id) // <<<
+{
+   for (int i = 0; i < data->link_count; i++)
+   {
+      if (data->links[i].to_pin == pin_id)
+      {
+         return data->links[i].from_pin;
+      }
+   }
+   return RN_NO_ID;
+} // >>>
+
+int rn_graph_get_run_order(RN_GraphData *data, RN_Id *node_ids) // <<<
+{
+   int *sources       = calloc(data->link_count + 1, sizeof(int)); // node index for each link
+   int *targets       = calloc(data->link_count + 1, sizeof(int));
+   int *missing_count = calloc(data->node_count + 1, sizeof(int)); // links from nodes that are not in the list yet, -1 if the node is done
+   int  count         = 0;
+
+   for (int i = 0; i < data->link_count; i++)
+   {
+      sources[i] = rn_graph_get_node_index(data, rn_pin_get_node_id(data, data->links[i].from_pin));
+      targets[i] = rn_graph_get_node_index(data, rn_pin_get_node_id(data, data->links[i].to_pin));
+      missing_count[targets[i]]++;
+   }
+
+   while (count < data->node_count)
+   {
+      // take the oldest node that is ready, the array order changes when nodes are clicked
+      int next = -1;
+      for (int i = 0; i < data->node_count; i++)
+      {
+         if ((missing_count[i] == 0) && ((next < 0) || (data->nodes[i].id < data->nodes[next].id)))
+         {
+            next = i;
+         }
+      }
+      if (next < 0) break; // only possible with a loop
+
+      node_ids[count++]   = data->nodes[next].id;
+      missing_count[next] = -1;
+      for (int i = 0; i < data->link_count; i++)
+      {
+         if (sources[i] == next) missing_count[targets[i]]--;
+      }
+   }
+
+   free(sources);
+   free(targets);
+   free(missing_count);
+   return count;
 } // >>>
 
 void rn_node_set_pos(RN_GraphData *data, RN_Id node_id, Vector2 pos) // <<<
