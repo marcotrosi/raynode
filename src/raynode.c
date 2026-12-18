@@ -35,8 +35,8 @@ static RN_Link *       rn_graph_get_link(RN_GraphData *data, RN_Id link_id);
 static bool            rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
 static RN_Id           rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
 static void            rn_graph_update_link(RN_GraphData *data, RN_Id link_id, RN_Id to_pin_id);
-static void            rn_graph_remove_link(RN_GraphData *data, RN_Id link_id);
 static void            rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphView *view, Vector2 delta);
+static void            rn_graph_remove_selected_nodes(RN_GraphData *data, RN_GraphView *view);
 
 static int             rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir);
 static void            rn_node_calc_layout(RN_DrawContext *draw, RN_Node *n, RN_NodeLayout *layout);
@@ -106,7 +106,7 @@ static bool rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pi
       return false;
    }
 
-   if (to->link_id != RN_NO_ID) // TODO: remove later this check when we can connect to multpile nodes
+   if (rn_pin_has_link(data, to_pin_id)) // outputs can have many links, inputs only one
    {
       return false;
    }
@@ -125,15 +125,6 @@ static RN_Id rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_
    l->from_pin = from_pin_id;
    l->to_pin   = to_pin_id;
 
-   // update pin state
-   for (int i = 0; i < data->pin_count; i++)
-   {
-      if (data->pins[i].id == from_pin_id || data->pins[i].id == to_pin_id)
-      {
-         data->pins[i].link_id = l->id;
-      }
-   }
-
    return l->id;
 } // >>>
 
@@ -147,58 +138,7 @@ void rn_graph_update_link(RN_GraphData *data, RN_Id link_id, RN_Id to_pin_id) //
       return;
    }
 
-   // unlink curr pin
-   RN_Pin *curr_pin = rn_graph_get_pin(data, link->to_pin);
-   if (curr_pin)
-   {
-      curr_pin->link_id = RN_NO_ID;
-   }
-
-   // link new pin, can_link made sure that it exists
-   RN_Pin *new_pin  = rn_graph_get_pin(data, to_pin_id);
-   new_pin->link_id = link_id;
-   link->to_pin     = to_pin_id;
-} // >>>
-
-void rn_graph_remove_link(RN_GraphData *data, RN_Id link_id) // <<<
-{
-   if (!data || (link_id == RN_NO_ID))
-   {
-      return;
-   }
-
-   // we are looping and not using rn_graph_get_link() because we also need to shift the array
-   for (int i = 0; i < data->link_count; ++i)
-   {
-      RN_Link *link = &(data->links[i]);
-      if (link->id == link_id)
-      {
-         // clear pin connections
-         if (link->from_pin != RN_NO_ID) {
-            RN_Pin *from = rn_graph_get_pin(data, link->from_pin);
-            if (from->link_id == link_id)
-            {
-               from->link_id = RN_NO_ID;
-            }
-         }
-         if (link->to_pin != RN_NO_ID) {
-            RN_Pin *to = rn_graph_get_pin(data, link->to_pin);
-            if (to->link_id == link_id)
-            {
-               to->link_id = RN_NO_ID;
-            }
-         }
-
-         // remove link by shifting array left
-         for (int j = i; j + 1 < data->link_count; ++j)
-         {
-            data->links[j] = data->links[j + 1];
-         }
-         data->link_count--;
-
-         return;
-      }
-   }
+   link->to_pin = to_pin_id;
 } // >>>
 
 static Vector2 rn_view_get_pin_pos(RN_GraphView *view, RN_Id pin_id) // <<<
@@ -389,8 +329,7 @@ static bool rn_pin_is_type_compatible(RN_PinType a, RN_PinType b) // <<<
 
 static bool rn_pin_has_link(RN_GraphData *data, RN_Id pin_id) // <<<
 {
-   RN_Pin *p = rn_graph_get_pin(data, pin_id);
-   return (p && p->link_id != RN_NO_ID);
+   return rn_pin_get_link(data, pin_id) != RN_NO_ID;
 } // >>>
 
 static bool rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirection dir) // <<<
@@ -401,8 +340,17 @@ static bool rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirecti
 
 static RN_Id rn_pin_get_link(RN_GraphData *data, RN_Id pin_id) // <<<
 {
-   RN_Pin *p = rn_graph_get_pin(data, pin_id);
-   return p ? p->link_id : RN_NO_ID;
+   if (pin_id == RN_NO_ID) return RN_NO_ID;
+
+   // returns the first link, that's the only one for inputs but outputs can have more
+   for (int i = 0; i < data->link_count; i++)
+   {
+      if ((data->links[i].from_pin == pin_id) || (data->links[i].to_pin == pin_id))
+      {
+         return data->links[i].id;
+      }
+   }
+   return RN_NO_ID;
 } // >>>
 
 static RN_Id rn_node_at_pos(RN_GraphData *data, Vector2 pos) // <<<
@@ -564,6 +512,15 @@ static void rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphView *view,
    }
 } // >>>
 
+static void rn_graph_remove_selected_nodes(RN_GraphData *data, RN_GraphView *view) // <<<
+{
+   for (int i = 0; i < view->selection_count; i++)
+   {
+      rn_graph_remove_node(data, view->selection[i]);
+   }
+   rn_view_clear_selection(view);
+} // >>>
+
 static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    double now             = GetTime();
@@ -581,7 +538,7 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
          {
             draw->ui->state = RN_UI_UNLINK;
          }
-         else if (!rn_pin_has_link(data, draw->ui->pin_hovered) && rn_pin_has_direction(data, draw->ui->pin_hovered, RN_PIN_OUTPUT))
+         else if (rn_pin_has_direction(data, draw->ui->pin_hovered, RN_PIN_OUTPUT))
          {
             draw->ui->state = RN_UI_LINK;
          }
@@ -603,9 +560,9 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
             // SINGLE CLICK -> select and move node
             // if the node is already selected we don't know yet if it's a click or a
             // group drag, so the selection is updated on release
-            draw->ui->press_multi        = multi;
-            draw->ui->press_was_selected = rn_view_node_is_selected(draw->view, draw->ui->node_hovered);
-            if (!draw->ui->press_was_selected)
+            draw->ui->mouse_press_multi = multi;
+            draw->ui->node_was_selected = rn_view_node_is_selected(draw->view, draw->ui->node_hovered);
+            if (!draw->ui->node_was_selected)
             {
                rn_view_select_node(draw->view, draw->ui->node_hovered, multi);
             }
@@ -625,6 +582,10 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
          draw->ui->state          = RN_UI_PAN;
          draw->ui->mouse_prev_pos = m_screen;
       }
+   }
+   else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE))
+   {
+      rn_graph_remove_selected_nodes(data, draw->view);
    }
    else if (draw->ui->mouse_wheel != 0)
    {
@@ -655,9 +616,9 @@ static void rn_ui_update_move(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
-      if (!draw->ui->mouse_dragged && draw->ui->press_was_selected)
+      if (!draw->ui->mouse_dragged && draw->ui->node_was_selected)
       {
-         if (draw->ui->press_multi)
+         if (draw->ui->mouse_press_multi)
          {
             rn_view_deselect_node(draw->view, draw->ui->node_clicked);
          }
@@ -703,13 +664,21 @@ static void rn_ui_update_unlink(RN_DrawContext *draw, RN_GraphData *data) // <<<
    Vector2 m = rn_view_screen_to_world(draw->view, GetMousePosition());
    draw->ui->pin_hovered = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
 
-   if (draw->ui->pin_fixed == RN_NO_ID)
+   if (draw->ui->link_floating == RN_NO_ID)
    {
-      RN_Id link_id           = rn_pin_get_link(data, draw->ui->pin_clicked);
-      RN_Link *link           = rn_graph_get_link(data, link_id);
-      draw->ui->link_floating = link_id;
-      draw->ui->pin_fixed     = link->from_pin;
+      draw->ui->link_floating = rn_pin_get_link(data, draw->ui->pin_clicked);
    }
+
+   RN_Link *link = rn_graph_get_link(data, draw->ui->link_floating);
+   if (!link) // link was removed while dragging
+   {
+      draw->ui->pin_clicked   = RN_NO_ID;
+      draw->ui->pin_fixed     = RN_NO_ID;
+      draw->ui->link_floating = RN_NO_ID;
+      draw->ui->state         = RN_UI_IDLE;
+      return;
+   }
+   draw->ui->pin_fixed = link->from_pin;
 
    // only snap to pins that accept the link, or back to where it came from
    if ((draw->ui->pin_hovered != draw->ui->pin_clicked) && !rn_graph_can_link(data, draw->ui->pin_fixed, draw->ui->pin_hovered))
@@ -720,7 +689,7 @@ static void rn_ui_update_unlink(RN_DrawContext *draw, RN_GraphData *data) // <<<
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
       RN_Id release_target = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f)); // releasing at background or in_pin
-      RN_Id link_id        = rn_pin_get_link(data, draw->ui->pin_clicked);
+      RN_Id link_id        = draw->ui->link_floating;
 
       if (release_target == RN_NO_ID)
       {
@@ -1043,7 +1012,6 @@ RN_Id rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *name, RN_Pi
    p->direction = dir;
    p->type      = type;
    p->node_id   = n->id;
-   p->link_id   = RN_NO_ID;
 
    if (dir == RN_PIN_INPUT)
    {
@@ -1065,6 +1033,62 @@ RN_Id rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) 
    }
 
    return rn_graph_link_pins(data, from_pin_id, to_pin_id);
+} // >>>
+
+void rn_graph_remove_node(RN_GraphData *data, RN_Id node_id) // <<<
+{
+   int node_idx = rn_graph_get_node_index(data, node_id);
+   if (node_idx < 0)
+   {
+      return;
+   }
+
+   // remove links first, we need the pins to find them
+   for (int i = data->link_count - 1; i >= 0; i--)
+   {
+      RN_Pin *from = rn_graph_get_pin(data, data->links[i].from_pin);
+      RN_Pin *to   = rn_graph_get_pin(data, data->links[i].to_pin);
+
+      if ((from && from->node_id == node_id) || (to && to->node_id == node_id))
+      {
+         rn_graph_remove_link(data, data->links[i].id);
+      }
+   }
+
+   // remove pins by moving the remaining ones to the front
+   int pin_count = 0;
+   for (int i = 0; i < data->pin_count; i++)
+   {
+      if (data->pins[i].node_id != node_id)
+      {
+         data->pins[pin_count++] = data->pins[i];
+      }
+   }
+   data->pin_count = pin_count;
+
+   // remove node by shifting array left, this keeps the drawing order
+   for (int i = node_idx; i + 1 < data->node_count; i++)
+   {
+      data->nodes[i] = data->nodes[i + 1];
+   }
+   data->node_count--;
+} // >>>
+
+void rn_graph_remove_link(RN_GraphData *data, RN_Id link_id) // <<<
+{
+   for (int i = 0; i < data->link_count; i++)
+   {
+      if (data->links[i].id == link_id)
+      {
+         // remove link by shifting array left
+         for (int j = i; j + 1 < data->link_count; j++)
+         {
+            data->links[j] = data->links[j + 1];
+         }
+         data->link_count--;
+         return;
+      }
+   }
 } // >>>
 
 void rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<

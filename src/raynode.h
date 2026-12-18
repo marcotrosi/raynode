@@ -157,7 +157,6 @@ typedef struct
    RN_PinDirection  direction;
    RN_PinType       type;
    int              node_id;     // owner
-   int              link_id;     // RN_NO_ID if unconnected (or allow multi later)
 } RN_Pin;
 
 typedef struct
@@ -204,13 +203,12 @@ typedef struct
    Vector2    mouse_press_pos;
    bool       mouse_dragged;         // moved further than RN_DRAG_THRESHOLD since press
 
-   // state at the moment of the press, evaluated on release
-   bool       press_multi;           // ctrl was down
-   bool       press_was_selected;    // node was already selected
+   bool       mouse_press_multi;     // ctrl was down on press
 
    RN_Id      node_hovered;
    RN_Id      node_clicked;
    RN_Id      node_last_clicked;
+   bool       node_was_selected;     // clicked node was already selected on press
 
    RN_Id      pin_hovered;
    RN_Id      pin_clicked;
@@ -323,6 +321,8 @@ extern void           rn_style_free(RN_Style *style);
 
 extern RN_Id  rn_graph_add_node(RN_GraphData *data, const char *type, const char *label);
 extern RN_Id  rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
+extern void   rn_graph_remove_node(RN_GraphData *data, RN_Id node_id); // also removes its pins and links, userdata is not freed
+extern void   rn_graph_remove_link(RN_GraphData *data, RN_Id link_id);
 
 extern void   rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data);
 extern void   rn_view_draw(RN_DrawContext *draw, RN_GraphData *data);
