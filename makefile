@@ -1,7 +1,7 @@
 .PHONY: bld dir tst
 
 CC=clang
-CFLAGS=-framework CoreVideo -framework IOKit -framework Cocoa -framework GLUT -framework OpenGL
+CFLAGS=-framework CoreVideo -framework IOKit -framework Cocoa -framework GLUT -framework OpenGL -framework QuartzCore
 
 dir:
 	mkdir -p out

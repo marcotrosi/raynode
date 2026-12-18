@@ -5,6 +5,7 @@
 
 // defines <<<
 #define RN_NO_ID 0
+#define RN_DRAG_THRESHOLD 4.0f // screen pixels, below that it is a click
 // >>>
 
 // colors <<<
@@ -166,6 +167,7 @@ typedef struct
    const char *label;    // user-visible
    float       x, y;     // world position
    float       width, height;
+   bool        is_closed; // collapsed to title only
    void       *userdata; // Lua / backend-specific payload
    int         pin_in_count;
    int         pin_out_count;
@@ -199,6 +201,12 @@ typedef struct
    Vector2    mouse_prev_pos;
    float      mouse_wheel;
    double     mouse_last_click_time;
+   Vector2    mouse_press_pos;
+   bool       mouse_dragged;         // moved further than RN_DRAG_THRESHOLD since press
+
+   // state at the moment of the press, evaluated on release
+   bool       press_multi;           // ctrl was down
+   bool       press_was_selected;    // node was already selected
 
    RN_Id      node_hovered;
    RN_Id      node_clicked;
@@ -216,7 +224,6 @@ typedef struct
 typedef struct
 {
    RN_Id     node_id;
-   bool      node_is_closed;
    Rectangle node_rec;
    float     node_roundness;
    Rectangle body_rec;

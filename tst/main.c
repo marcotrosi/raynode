@@ -6,6 +6,7 @@ int main(void)
    const int screenWidth  = 800;
    const int screenHeight = 600;
    /* SetConfigFlags(FLAG_MSAA_4X_HINT); */
+   SetConfigFlags(FLAG_WINDOW_HIGHDPI);
    InitWindow(screenWidth, screenHeight, "RAYNODE DEMO");
    SetTargetFPS(30);
 
@@ -30,6 +31,10 @@ int main(void)
    RN_Id save  = rn_graph_add_node(gd, "Save", "Save PNG"); rn_node_set_pos(gd, save, (Vector2){600, 200});
    RN_Id sin   = rn_node_add_pin(gd, save, "image", RN_PIN_INPUT, RN_PIN_IMAGE);
 
+   RN_Id text  = rn_graph_add_node(gd, "Text", "Draw Text"); rn_node_set_pos(gd, text, (Vector2){400, 350});
+   (void)rn_node_add_pin(gd, text, "Text", RN_PIN_INPUT, RN_PIN_TEXT);
+   (void)rn_node_add_pin(gd, text, "Any", RN_PIN_INPUT, RN_PIN_ANY);
+
    (void)rn_graph_add_link(gd, lout, bin);
    (void)rn_graph_add_link(gd, bout, sin);
    //--------------------------------------------------------------------------------------
@@ -39,9 +44,12 @@ int main(void)
       rn_view_update(&dc, gd);
       rn_ui_update(&dc, gd);
 
+      // BeginMode2D works in real pixels, pan and zoom are in logical screen units
+      float dpi = GetWindowScaleDPI().x;
+
       BeginDrawing();
          ClearBackground(dc.style->world_bg);
-         BeginMode2D((Camera2D){.offset=gv->pan, .zoom=gv->zoom});
+         BeginMode2D((Camera2D){.offset={gv->pan.x * dpi, gv->pan.y * dpi}, .zoom=gv->zoom * dpi});
             rn_graph_draw(&dc, gd);
             /* rn_view_draw (&dc, gd); */
             rn_ui_draw   (&dc, gd);
