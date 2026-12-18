@@ -262,12 +262,14 @@ typedef struct
 typedef struct
 {
     // geometry
+    float node_min_width;
     float node_radius;
     float node_border_thickness;
     float node_highlight_thickness;
     float pin_radius;
     float pin_spacing_open;
     float pin_spacing_closed;
+    float pin_label_spacing; // min gap between input and output label
     float link_thickness;
 
     // colors
