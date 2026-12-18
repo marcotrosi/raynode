@@ -7,6 +7,7 @@
 #define RN_NO_ID 0
 #define RN_DRAG_THRESHOLD 4.0f // screen pixels, below that it is a click
 #define RN_DRAG_STEP      2.0f // screen pixels to change a number parameter by one step
+#define RN_TEXT_MAX       1024 // bytes, max length of an edited text including the end
 #define RN_DRAG_FINE      0.1f // speed factor while shift is down
 // >>>
 
@@ -114,7 +115,9 @@ typedef enum
 typedef enum
 {
    RN_PARAM_BOOL,
-   RN_PARAM_NUMBER
+   RN_PARAM_NUMBER,
+   RN_PARAM_SELECT,
+   RN_PARAM_TEXT
 } RN_ParamType;
 
 typedef enum
@@ -136,7 +139,9 @@ typedef enum
     RN_UI_PAN,
     RN_UI_SELECT,
     RN_UI_NODE,
-    RN_UI_PARAM
+    RN_UI_PARAM,
+    RN_UI_DROPDOWN,
+    RN_UI_EDIT
 } RN_UIState;
 
 typedef enum
@@ -181,6 +186,12 @@ typedef struct
    float         default_number;
    float         min, max;
    float         step;         // if it is a whole number the value stays whole, also when dragging with shift
+   int           value_select; // RN_PARAM_SELECT, index of the item
+   int           default_select;
+   const char  **items;        // not copied, has to stay valid like the names
+   int           item_count;
+   char         *value_text;   // RN_PARAM_TEXT, owned by the param
+   char         *default_text;
 } RN_Param;
 
 typedef struct
@@ -247,6 +258,14 @@ typedef struct
    RN_Id      param_clicked;
    float      param_start_value;     // number at the beginning of the drag
    bool       param_drag_fine;       // shift was down in the last frame
+   int        item_hovered;          // item of the open dropdown, -1 if none
+
+   // text field that is edited, all positions are in bytes
+   char       text_buffer[RN_TEXT_MAX];
+   int        text_cursor;
+   int        text_anchor;           // other end of the selection, same as cursor if nothing is selected
+   int        text_scroll;           // first visible character
+   bool       text_dragged;          // selecting with the mouse
 
 
 } RN_UIContext;
@@ -361,7 +380,7 @@ typedef struct
 // prototypes <<<
 extern RN_UIContext * rn_ui_new(void);
 extern void           rn_ui_free(RN_UIContext *ui);
-extern void           rn_ui_update(RN_DrawContext *draw, RN_GraphData *data);
+extern void           rn_ui_update(RN_DrawContext *draw, RN_GraphData *data); // Escape closes dropdowns and text fields, use SetExitKey(KEY_NULL) so that raylib doesn't quit
 
 extern RN_GraphView * rn_view_new(void);
 extern void           rn_view_free(RN_GraphView *view);
@@ -387,10 +406,16 @@ extern RN_Id  rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *nam
 // pins and parameters are shown in the order they are added to the node
 extern RN_Id  rn_node_add_param_bool(RN_GraphData *data, RN_Id node_id, const char *name, bool value);
 extern RN_Id  rn_node_add_param_number(RN_GraphData *data, RN_Id node_id, const char *name, float value, float min, float max, float step);
+extern RN_Id  rn_node_add_param_select(RN_GraphData *data, RN_Id node_id, const char *name, const char **items, int item_count, int value);
+extern RN_Id  rn_node_add_param_text(RN_GraphData *data, RN_Id node_id, const char *name, const char *value);
 extern bool   rn_param_get_bool(RN_GraphData *data, RN_Id param_id);
 extern void   rn_param_set_bool(RN_GraphData *data, RN_Id param_id, bool value);
 extern float  rn_param_get_number(RN_GraphData *data, RN_Id param_id);
 extern void   rn_param_set_number(RN_GraphData *data, RN_Id param_id, float value);
+extern int    rn_param_get_select(RN_GraphData *data, RN_Id param_id); // index of the item, -1 if it is not a select param
+extern void   rn_param_set_select(RN_GraphData *data, RN_Id param_id, int value);
+extern const char * rn_param_get_text(RN_GraphData *data, RN_Id param_id); // valid until the text changes
+extern void   rn_param_set_text(RN_GraphData *data, RN_Id param_id, const char *value);
 extern void   rn_param_reset(RN_GraphData *data, RN_Id param_id); // back to the value it was added with
 
 extern void   rn_node_set_pos(RN_GraphData *data, RN_Id n, Vector2 pos);

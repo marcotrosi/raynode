@@ -5,6 +5,7 @@
 /* #include <stdio.h> */
 #include <stdbool.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 // defines <<<
@@ -12,6 +13,8 @@
 #define RN_TITLE_X_CLOSED 30.0f
 #define RN_PARAM_ROUNDNESS  0.4f
 #define RN_PARAM_BAR_HEIGHT 2.0f
+#define RN_PARAM_PADDING    6.0f
+#define RN_PARAM_ARROW_SIZE 6.0f
 // >>>
 
 // private structs <<<
@@ -55,6 +58,22 @@ static void            rn_ui_update_select(RN_DrawContext *draw, RN_GraphData *d
 static void            rn_ui_update_zoom  (RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_node  (RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_param (RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_update_dropdown(RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_draw_dropdown(RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_open_edit(RN_DrawContext *draw, RN_GraphData *data, RN_Id param_id);
+static void            rn_ui_close_edit(RN_DrawContext *draw, RN_GraphData *data, bool confirm);
+static void            rn_ui_insert_text(RN_UIContext *ui, const char *text, bool is_number);
+static void            rn_ui_remove_selected_text(RN_UIContext *ui);
+static void            rn_ui_scroll_text(RN_DrawContext *draw, Rectangle value_rec);
+static int             rn_ui_text_at_pos(RN_DrawContext *draw, Rectangle value_rec, Vector2 pos);
+static void            rn_ui_draw_edit(RN_DrawContext *draw, Rectangle value_rec);
+
+static int             rn_text_next(const char *text, int pos);
+static int             rn_text_prev(const char *text, int pos);
+static char *          rn_text_copy(const char *text);
+static float           rn_text_measure_range(RN_DrawContext *draw, const char *text, int start, int end);
+static void            rn_text_draw_range(RN_DrawContext *draw, const char *text, int start, int end, Vector2 pos, Color color);
 
 static Rectangle       rn_ui_get_select_rec(RN_DrawContext *draw);
 
@@ -100,6 +119,8 @@ static const char *    rn_param_format_number(RN_Param *param, float value);
 static float           rn_param_calc_drag(RN_Param *param, float start_value, float distance, bool fine);
 static bool            rn_param_is_number(RN_GraphData *data, RN_Id param_id);
 static RN_Id           rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos);
+static RN_Id           rn_param_get_next_edit(RN_GraphData *data, RN_Id param_id, int direction);
+static Rectangle       rn_param_calc_item_rec(RN_DrawContext *draw, RN_Param *param, int item);
 static Rectangle       rn_param_calc_bar(RN_Param *param, Rectangle value_rec);
 static void            rn_param_draw(RN_DrawContext *draw, RN_Param *param);
 
@@ -725,6 +746,22 @@ static float rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param) //
 {
    float min_width = draw->style->param_value_width;
 
+   if (param->type == RN_PARAM_SELECT)
+   {
+      // widest item plus padding on both sides and space for the arrow
+      float item_width = 0.0f;
+      for (int i = 0; i < param->item_count; i++)
+      {
+         item_width = fmaxf(item_width, rn_measure_text(draw, param->items[i]));
+      }
+      return fmaxf(min_width, item_width + (RN_PARAM_PADDING * 3.0f) + RN_PARAM_ARROW_SIZE);
+   }
+
+   if (param->type == RN_PARAM_TEXT)
+   {
+      return min_width * 2.0f;
+   }
+
    if (param->type != RN_PARAM_NUMBER)
    {
       return min_width;
@@ -780,6 +817,44 @@ static bool rn_param_is_number(RN_GraphData *data, RN_Id param_id) // <<<
    return param && (param->type == RN_PARAM_NUMBER);
 } // >>>
 
+static RN_Id rn_param_get_next_edit(RN_GraphData *data, RN_Id param_id, int direction) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   if (!param) return RN_NO_ID;
+
+   // next number or text of the same node, starts again at the other end
+   int idx = param - data->params;
+   for (int i = 1; i < data->param_count; i++)
+   {
+      RN_Param *next = &data->params[(idx + (i * direction) + (data->param_count * 2)) % data->param_count];
+      if ((next->node_id == param->node_id) && ((next->type == RN_PARAM_NUMBER) || (next->type == RN_PARAM_TEXT)))
+      {
+         return next->id;
+      }
+   }
+   return param_id;
+} // >>>
+
+static Rectangle rn_param_calc_item_rec(RN_DrawContext *draw, RN_Param *param, int item) // <<<
+{
+   RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, param->id);
+   if (!layout) return (Rectangle){0};
+
+   Rectangle rec         = layout->value_rec;
+   float     list_height = rec.height * param->item_count;
+   float     list_y      = rec.y + rec.height;
+
+   // open to the top if there is not enough space below but more space above
+   float space_above = rec.y - rn_view_screen_to_world(draw->view, (Vector2){0.0f, 0.0f}).y;
+   float space_below = rn_view_screen_to_world(draw->view, (Vector2){0.0f, GetScreenHeight()}).y - list_y;
+   if ((space_below < list_height) && (space_above > space_below))
+   {
+      list_y = rec.y - list_height;
+   }
+
+   return (Rectangle){ rec.x, list_y + (item * rec.height), rec.width, rec.height };
+} // >>>
+
 static Rectangle rn_param_calc_bar(RN_Param *param, Rectangle value_rec) // <<<
 {
    // keep the bar out of the rounded corners
@@ -823,6 +898,14 @@ static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
       case RN_PARAM_NUMBER:
          text = rn_param_format_number(param, param->value_number);
          break;
+
+      case RN_PARAM_SELECT:
+         text = param->items[param->value_select];
+         break;
+
+      case RN_PARAM_TEXT:
+         text = param->value_text;
+         break;
    }
 
    Rectangle rec      = layout->value_rec;
@@ -833,9 +916,42 @@ static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
       rn_draw_text(draw, param->name, layout->label_pos, draw->style->pin_label);
    }
    DrawRectangleRounded(rec, RN_PARAM_ROUNDNESS, 6, color);
+
+   if ((draw->ui->state == RN_UI_EDIT) && (draw->ui->param_clicked == param->id))
+   {
+      rn_ui_draw_edit(draw, rec);
+      return;
+   }
+
+   if (param->type == RN_PARAM_TEXT)
+   {
+      // left aligned, cut off with dots if it is too long
+      float width  = rec.width - (RN_PARAM_PADDING * 2.0f);
+      int   length = strlen(text);
+      int   end    = length;
+      text_pos.x   = rec.x + RN_PARAM_PADDING;
+      if (rn_text_measure_range(draw, text, 0, length) > width)
+      {
+         float dots = rn_measure_text(draw, "...") + draw->style->font_spacing;
+         while ((end > 0) && (rn_text_measure_range(draw, text, 0, end) + dots > width)) end = rn_text_prev(text, end);
+         float x = text_pos.x + rn_text_measure_range(draw, text, 0, end) + draw->style->font_spacing;
+         rn_draw_text(draw, "...", (Vector2){x, text_pos.y}, draw->style->param_value_fg);
+      }
+      rn_text_draw_range(draw, text, 0, end, text_pos, draw->style->param_value_fg);
+      return;
+   }
+
    if (param->type == RN_PARAM_NUMBER)
    {
       DrawRectangleRec(rn_param_calc_bar(param, rec), draw->style->param_value_on);
+   }
+   else if (param->type == RN_PARAM_SELECT)
+   {
+      // arrow on the right, text on the left like the items in the list
+      float x    = rec.x + rec.width - RN_PARAM_PADDING - RN_PARAM_ARROW_SIZE;
+      float y    = rec.y + ((rec.height - (RN_PARAM_ARROW_SIZE * 0.5f)) * 0.5f);
+      text_pos.x = rec.x + RN_PARAM_PADDING;
+      DrawTriangle((Vector2){x, y}, (Vector2){x + (RN_PARAM_ARROW_SIZE * 0.5f), y + (RN_PARAM_ARROW_SIZE * 0.5f)}, (Vector2){x + RN_PARAM_ARROW_SIZE, y}, draw->style->param_value_fg);
    }
    rn_draw_text(draw, text, text_pos, draw->style->param_value_fg);
 } // >>>
@@ -987,18 +1103,25 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
       {
          rn_graph_raise_node(data, draw->ui->node_hovered);
 
-         if (alt && number_hovered)
+         RN_ParamType type  = rn_graph_get_param(data, draw->ui->param_hovered)->type;
+         bool         reset = alt && (type != RN_PARAM_BOOL);
+
+         draw->ui->node_last_clicked = RN_NO_ID;
+
+         if (reset)
          {
             rn_param_reset(data, draw->ui->param_hovered);
          }
-
-         draw->ui->param_drag_fine   = shift;
-         draw->ui->param_clicked     = draw->ui->param_hovered;
-         draw->ui->param_start_value = rn_param_get_number(data, draw->ui->param_hovered);
-         draw->ui->mouse_press_pos   = m_screen;
-         draw->ui->mouse_dragged     = false;
-         draw->ui->node_last_clicked = RN_NO_ID;
-         draw->ui->state             = RN_UI_PARAM;
+         else
+         {
+            draw->ui->param_drag_fine   = shift;
+            draw->ui->param_clicked     = draw->ui->param_hovered;
+            draw->ui->param_start_value = rn_param_get_number(data, draw->ui->param_hovered);
+            draw->ui->mouse_press_pos   = m_screen;
+            draw->ui->mouse_dragged     = false;
+            draw->ui->item_hovered      = -1;
+            draw->ui->state             = (type == RN_PARAM_SELECT) ? RN_UI_DROPDOWN : RN_UI_PARAM;
+         }
       }
       else if (draw->ui->node_hovered != RN_NO_ID)
       {
@@ -1298,9 +1421,429 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
          rn_param_set_bool(data, param->id, !param->value_bool);
       }
 
+      if (!draw->ui->mouse_dragged && ((param->type == RN_PARAM_NUMBER) || (param->type == RN_PARAM_TEXT)))
+      {
+         rn_ui_open_edit(draw, data, param->id);
+         return;
+      }
+
       draw->ui->param_clicked = RN_NO_ID;
       draw->ui->state         = RN_UI_IDLE;
    }
+} // >>>
+
+static void rn_ui_update_dropdown(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   Vector2   m     = rn_view_screen_to_world(draw->view, GetMousePosition());
+   RN_Param *param = rn_graph_get_param(data, draw->ui->param_clicked);
+   bool      close = !param || IsKeyPressed(KEY_ESCAPE);
+
+   draw->ui->item_hovered = -1;
+
+   if (!close)
+   {
+      for (int i = 0; i < param->item_count; i++)
+      {
+         if (CheckCollisionPointRec(m, rn_param_calc_item_rec(draw, param, i)))
+         {
+            draw->ui->item_hovered = i;
+         }
+      }
+
+      // every click closes the list, also one somewhere else
+      if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
+      {
+         if (draw->ui->item_hovered >= 0)
+         {
+            rn_param_set_select(data, param->id, draw->ui->item_hovered);
+         }
+         close = true;
+      }
+   }
+
+   if (close)
+   {
+      draw->ui->param_clicked = RN_NO_ID;
+      draw->ui->item_hovered  = -1;
+      draw->ui->state         = RN_UI_IDLE;
+   }
+} // >>>
+
+static void rn_ui_draw_dropdown(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, draw->ui->param_clicked);
+   if (!param) return;
+
+   // highlight the current item as long as the mouse is not on the list
+   int item = (draw->ui->item_hovered >= 0) ? draw->ui->item_hovered : param->value_select;
+
+   for (int i = 0; i < param->item_count; i++)
+   {
+      Rectangle rec      = rn_param_calc_item_rec(draw, param, i);
+      Vector2   text_pos = { rec.x + RN_PARAM_PADDING, rec.y + ((rec.height - draw->style->font_size) * 0.5f) };
+
+      DrawRectangleRec(rec, (i == item) ? draw->style->param_value_on : draw->style->param_value_bg);
+      rn_draw_text(draw, param->items[i], text_pos, draw->style->param_value_fg);
+   }
+
+   Rectangle list_rec = rn_param_calc_item_rec(draw, param, 0);
+   list_rec.height   *= param->item_count;
+   DrawRectangleLinesEx(list_rec, 1.0f, draw->style->node_border);
+} // >>>
+
+static void rn_ui_open_edit(RN_DrawContext *draw, RN_GraphData *data, RN_Id param_id) // <<<
+{
+   RN_UIContext *ui    = draw->ui;
+   RN_Param     *param = rn_graph_get_param(data, param_id);
+   if (!param) return;
+
+   ui->text_buffer[0] = 0;
+   ui->text_cursor    = 0;
+   ui->text_anchor    = 0;
+   ui->text_scroll    = 0;
+   ui->text_dragged   = false;
+   ui->param_clicked  = param_id;
+   ui->state          = RN_UI_EDIT;
+
+   bool is_number = (param->type == RN_PARAM_NUMBER);
+   rn_ui_insert_text(ui, is_number ? rn_param_format_number(param, param->value_number) : param->value_text, is_number);
+   ui->text_anchor = 0; // everything is selected, so typing replaces it
+} // >>>
+
+static void rn_ui_close_edit(RN_DrawContext *draw, RN_GraphData *data, bool confirm) // <<<
+{
+   RN_UIContext *ui    = draw->ui;
+   RN_Param     *param = rn_graph_get_param(data, ui->param_clicked);
+
+   if (param && confirm)
+   {
+      if (param->type == RN_PARAM_TEXT)
+      {
+         rn_param_set_text(data, param->id, ui->text_buffer);
+      }
+      else if (strcmp(ui->text_buffer, rn_param_format_number(param, param->value_number)) != 0) // the shown number can be rounded
+      {
+         char  *end   = NULL;
+         float  value = strtof(ui->text_buffer, &end);
+         if ((end != ui->text_buffer) && (*end == 0)) // otherwise it is not a number, keep the old one
+         {
+            rn_param_set_number(data, param->id, rn_param_is_whole(param) ? roundf(value) : value);
+         }
+      }
+   }
+
+   ui->param_clicked = RN_NO_ID;
+   ui->state         = RN_UI_IDLE;
+} // >>>
+
+static void rn_ui_remove_selected_text(RN_UIContext *ui) // <<<
+{
+   int start = (ui->text_cursor < ui->text_anchor) ? ui->text_cursor : ui->text_anchor;
+   int end   = (ui->text_cursor < ui->text_anchor) ? ui->text_anchor : ui->text_cursor;
+
+   memmove(ui->text_buffer + start, ui->text_buffer + end, strlen(ui->text_buffer + end) + 1);
+   ui->text_cursor = start;
+   ui->text_anchor = start;
+} // >>>
+
+static void rn_ui_insert_text(RN_UIContext *ui, const char *text, bool is_number) // <<<
+{
+   if (!text) return;
+
+   rn_ui_remove_selected_text(ui);
+
+   int length = strlen(ui->text_buffer);
+   for (int i = 0; text[i] != 0;)
+   {
+      int  next = rn_text_next(text, i);
+      int  size = next - i;
+      char c    = text[i];
+
+      if (is_number && (c == ',')) c = '.';
+
+      bool is_valid = is_number ? ((size == 1) && strchr("0123456789.-+", c)) : (((unsigned char)c >= 32) && (c != 127));
+      if (is_valid)
+      {
+         if (length + size >= RN_TEXT_MAX) break;
+
+         memmove(ui->text_buffer + ui->text_cursor + size, ui->text_buffer + ui->text_cursor, length - ui->text_cursor + 1);
+         memcpy(ui->text_buffer + ui->text_cursor, text + i, size);
+         ui->text_buffer[ui->text_cursor] = c;
+         ui->text_cursor += size;
+         length          += size;
+      }
+      i = next;
+   }
+   ui->text_anchor = ui->text_cursor;
+} // >>>
+
+static void rn_ui_scroll_text(RN_DrawContext *draw, Rectangle value_rec) // <<<
+{
+   RN_UIContext *ui     = draw->ui;
+   float         width  = value_rec.width - (RN_PARAM_PADDING * 2.0f);
+   int           length = strlen(ui->text_buffer);
+
+   if (ui->text_scroll > length) ui->text_scroll = length;
+
+   // fill the free space on the right after removing text
+   while ((ui->text_scroll > 0) && (rn_text_measure_range(draw, ui->text_buffer, rn_text_prev(ui->text_buffer, ui->text_scroll), length) <= width))
+   {
+      ui->text_scroll = rn_text_prev(ui->text_buffer, ui->text_scroll);
+   }
+
+   // keep the cursor visible
+   if (ui->text_cursor < ui->text_scroll) ui->text_scroll = ui->text_cursor;
+   while ((ui->text_scroll < ui->text_cursor) && (rn_text_measure_range(draw, ui->text_buffer, ui->text_scroll, ui->text_cursor) > width))
+   {
+      ui->text_scroll = rn_text_next(ui->text_buffer, ui->text_scroll);
+   }
+} // >>>
+
+static int rn_ui_text_at_pos(RN_DrawContext *draw, Rectangle value_rec, Vector2 pos) // <<<
+{
+   const char *text = draw->ui->text_buffer;
+   float       x    = pos.x - value_rec.x - RN_PARAM_PADDING;
+   int         i    = draw->ui->text_scroll;
+
+   // outside on the left, go one back so that the text scrolls while selecting
+   if (x < 0.0f) return rn_text_prev(text, i);
+
+   while (text[i] != 0)
+   {
+      int   next   = rn_text_next(text, i);
+      float left   = rn_text_measure_range(draw, text, draw->ui->text_scroll, i);
+      float right  = rn_text_measure_range(draw, text, draw->ui->text_scroll, next);
+      if (x < (left + right) * 0.5f) break;
+      i = next;
+   }
+   return i;
+} // >>>
+
+static void rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   RN_UIContext   *ui     = draw->ui;
+   Vector2         m      = rn_view_screen_to_world(draw->view, GetMousePosition());
+   RN_Param       *param  = rn_graph_get_param(data, ui->param_clicked);
+   RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, ui->param_clicked);
+
+   if (!param || !layout) // param was removed while typing
+   {
+      rn_ui_close_edit(draw, data, false);
+      return;
+   }
+
+   bool  is_number = (param->type == RN_PARAM_NUMBER);
+   bool  shift     = IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT);
+   bool  command   = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
+   char *text      = ui->text_buffer;
+
+   // mouse <<<
+   if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(m, layout->value_rec))
+   {
+      ui->text_cursor  = rn_ui_text_at_pos(draw, layout->value_rec, m);
+      ui->text_anchor  = shift ? ui->text_anchor : ui->text_cursor;
+      ui->text_dragged = true;
+   }
+   else if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) || IsMouseButtonPressed(MOUSE_MIDDLE_BUTTON))
+   {
+      // a click somewhere else confirms and then does what it always does
+      rn_ui_close_edit(draw, data, true);
+      rn_ui_update_idle(draw, data);
+      return;
+   }
+   else if (ui->text_dragged)
+   {
+      ui->text_cursor = rn_ui_text_at_pos(draw, layout->value_rec, m);
+   }
+
+   if (!IsMouseButtonDown(MOUSE_LEFT_BUTTON))
+   {
+      ui->text_dragged = false;
+   }
+   // >>>
+
+   // characters <<<
+   for (int codepoint = GetCharPressed(); codepoint > 0; codepoint = GetCharPressed())
+   {
+      int         size = 0;
+      const char *utf8 = CodepointToUTF8(codepoint, &size);
+      char        character[5] = {0};
+      memcpy(character, utf8, size);
+      rn_ui_insert_text(ui, character, is_number);
+   }
+   // >>>
+
+   // remove <<<
+   bool backspace = IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE);
+   bool delete    = IsKeyPressed(KEY_DELETE)    || IsKeyPressedRepeat(KEY_DELETE);
+   if (backspace || delete)
+   {
+      if (ui->text_cursor == ui->text_anchor)
+      {
+         ui->text_anchor = backspace ? rn_text_prev(text, ui->text_cursor) : rn_text_next(text, ui->text_cursor);
+      }
+      rn_ui_remove_selected_text(ui);
+   }
+   // >>>
+
+   // cursor <<<
+   bool left  = IsKeyPressed(KEY_LEFT)  || IsKeyPressedRepeat(KEY_LEFT);
+   bool right = IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT);
+   bool home  = IsKeyPressed(KEY_HOME)  || (left  && command);
+   bool end   = IsKeyPressed(KEY_END)   || (right && command);
+   if (left || right || home || end)
+   {
+      bool selected = (ui->text_cursor != ui->text_anchor);
+
+      if      (home) ui->text_cursor = 0;
+      else if (end)  ui->text_cursor = strlen(text);
+      else if (selected && !shift)
+      {
+         // jump to the end of the selection
+         bool cursor_is_left = (ui->text_cursor < ui->text_anchor);
+         ui->text_cursor     = (left == cursor_is_left) ? ui->text_cursor : ui->text_anchor;
+      }
+      else ui->text_cursor = left ? rn_text_prev(text, ui->text_cursor) : rn_text_next(text, ui->text_cursor);
+
+      if (!shift) ui->text_anchor = ui->text_cursor;
+   }
+   // >>>
+
+   // clipboard <<<
+   if (command && IsKeyPressed(KEY_A))
+   {
+      ui->text_anchor = 0;
+      ui->text_cursor = strlen(text);
+   }
+   if (command && (IsKeyPressed(KEY_C) || IsKeyPressed(KEY_X)) && (ui->text_cursor != ui->text_anchor))
+   {
+      int  start = (ui->text_cursor < ui->text_anchor) ? ui->text_cursor : ui->text_anchor;
+      int  size  = abs(ui->text_cursor - ui->text_anchor);
+      char selected_text[RN_TEXT_MAX];
+      memcpy(selected_text, text + start, size);
+      selected_text[size] = 0;
+      SetClipboardText(selected_text);
+
+      if (IsKeyPressed(KEY_X)) rn_ui_remove_selected_text(ui);
+   }
+   if (command && IsKeyPressed(KEY_V))
+   {
+      rn_ui_insert_text(ui, GetClipboardText(), is_number);
+   }
+   // >>>
+
+   rn_ui_scroll_text(draw, layout->value_rec);
+
+   // close <<<
+   if (IsKeyPressed(KEY_ESCAPE))
+   {
+      rn_ui_close_edit(draw, data, false);
+   }
+   else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))
+   {
+      rn_ui_close_edit(draw, data, true);
+   }
+   else if (IsKeyPressed(KEY_TAB))
+   {
+      RN_Id next_id = rn_param_get_next_edit(data, param->id, shift ? -1 : 1);
+      rn_ui_close_edit(draw, data, true);
+      rn_ui_open_edit(draw, data, next_id);
+   }
+   // >>>
+} // >>>
+
+static void rn_ui_draw_edit(RN_DrawContext *draw, Rectangle value_rec) // <<<
+{
+   RN_UIContext *ui    = draw->ui;
+   const char   *text  = ui->text_buffer;
+   float         width = value_rec.width - (RN_PARAM_PADDING * 2.0f);
+   Vector2       pos   = { value_rec.x + RN_PARAM_PADDING, value_rec.y + ((value_rec.height - draw->style->font_size) * 0.5f) };
+
+   // visible part of the text
+   int start = ui->text_scroll;
+   int end   = start;
+   while ((text[end] != 0) && (rn_text_measure_range(draw, text, start, rn_text_next(text, end)) <= width)) end = rn_text_next(text, end);
+
+   // selection
+   int select_start = (ui->text_cursor < ui->text_anchor) ? ui->text_cursor : ui->text_anchor;
+   int select_end   = (ui->text_cursor < ui->text_anchor) ? ui->text_anchor : ui->text_cursor;
+   if (select_start < start) select_start = start;
+   if (select_end   > end)   select_end   = end;
+   if (select_start < select_end)
+   {
+      float x1 = pos.x + rn_text_measure_range(draw, text, start, select_start);
+      float x2 = pos.x + rn_text_measure_range(draw, text, start, select_end);
+      DrawRectangleRec((Rectangle){x1, pos.y - 1.0f, x2 - x1, draw->style->font_size + 2.0f}, draw->style->param_value_on);
+   }
+
+   rn_text_draw_range(draw, text, start, end, pos, draw->style->param_value_fg);
+
+   // blinking cursor
+   if (fmod(GetTime(), 1.0) < 0.5)
+   {
+      float x = pos.x + rn_text_measure_range(draw, text, start, ui->text_cursor);
+      DrawRectangleRec((Rectangle){x, pos.y - 1.0f, 1.0f, draw->style->font_size + 2.0f}, draw->style->param_value_fg);
+   }
+
+   DrawRectangleRoundedLinesEx(value_rec, RN_PARAM_ROUNDNESS, 6, 1.0f, draw->style->node_highlight);
+} // >>>
+
+static int rn_text_next(const char *text, int pos) // <<<
+{
+   if (text[pos] == 0) return pos;
+
+   // skip the remaining bytes of an UTF-8 character
+   pos++;
+   while ((text[pos] & 0xC0) == 0x80) pos++;
+   return pos;
+} // >>>
+
+static int rn_text_prev(const char *text, int pos) // <<<
+{
+   if (pos <= 0) return 0;
+
+   pos--;
+   while ((pos > 0) && ((text[pos] & 0xC0) == 0x80)) pos--;
+   return pos;
+} // >>>
+
+static char * rn_text_copy(const char *text) // <<<
+{
+   if (!text) text = "";
+
+   size_t  size = strlen(text) + 1;
+   char   *copy = malloc(size);
+   if (copy) memcpy(copy, text, size);
+   return copy;
+} // >>>
+
+static float rn_text_measure_range(RN_DrawContext *draw, const char *text, int start, int end) // <<<
+{
+   // sum up the characters, includes the spacing after the last one
+   float width = 0.0f;
+   while (start < end)
+   {
+      int  next         = rn_text_next(text, start);
+      char character[8] = {0};
+      if (next - start < (int)sizeof(character))
+      {
+         memcpy(character, text + start, next - start);
+         width += rn_measure_text(draw, character) + draw->style->font_spacing;
+      }
+      start = next;
+   }
+   return width;
+} // >>>
+
+static void rn_text_draw_range(RN_DrawContext *draw, const char *text, int start, int end, Vector2 pos, Color color) // <<<
+{
+   char range[RN_TEXT_MAX];
+   int  size = end - start;
+   if (size >= RN_TEXT_MAX) size = RN_TEXT_MAX - 1;
+
+   memcpy(range, text + start, size);
+   range[size] = 0;
+   rn_draw_text(draw, range, pos, color);
 } // >>>
 // >>>
 
@@ -1321,6 +1864,11 @@ void rn_graph_free(RN_GraphData *data) // <<<
 {
    free(data->nodes);
    free(data->pins);
+   for (int i = 0; i < data->param_count; i++)
+   {
+      free(data->params[i].value_text);
+      free(data->params[i].default_text);
+   }
    free(data->params);
    free(data->links);
    free(data);
@@ -1547,7 +2095,15 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
          }
    }
 
-   st->font = LoadFontEx("assets/fonts/dejavu-sans/DejaVuSans.ttf", 32, NULL, 0);
+   // ASCII and the european characters (Latin-1 and Latin Extended-A)
+   int codepoints[0x180 - 0x20];
+   int codepoint_count = sizeof(codepoints) / sizeof(codepoints[0]);
+   for (int i = 0; i < codepoint_count; i++)
+   {
+      codepoints[i] = 0x20 + i;
+   }
+
+   st->font = LoadFontEx("assets/fonts/dejavu-sans/DejaVuSans.ttf", 32, codepoints, codepoint_count);
    if (st->font.texture.id == 0)
    {
       TraceLog(LOG_ERROR, "Failed to load font");
@@ -1648,6 +2204,39 @@ RN_Id rn_node_add_param_number(RN_GraphData *data, RN_Id node_id, const char *na
    return param->id;
 } // >>>
 
+RN_Id rn_node_add_param_select(RN_GraphData *data, RN_Id node_id, const char *name, const char **items, int item_count, int value) // <<<
+{
+   if (!items || (item_count <= 0))
+   {
+      return RN_NO_ID;
+   }
+
+   RN_Param *param = rn_graph_new_param(data, node_id, name, RN_PARAM_SELECT);
+   if (!param)
+   {
+      return RN_NO_ID;
+   }
+
+   param->items          = items;
+   param->item_count     = item_count;
+   param->value_select   = ((value >= 0) && (value < item_count)) ? value : 0;
+   param->default_select = param->value_select;
+   return param->id;
+} // >>>
+
+RN_Id rn_node_add_param_text(RN_GraphData *data, RN_Id node_id, const char *name, const char *value) // <<<
+{
+   RN_Param *param = rn_graph_new_param(data, node_id, name, RN_PARAM_TEXT);
+   if (!param)
+   {
+      return RN_NO_ID;
+   }
+
+   param->value_text   = rn_text_copy(value);
+   param->default_text = rn_text_copy(value);
+   return param->id;
+} // >>>
+
 bool rn_param_get_bool(RN_GraphData *data, RN_Id param_id) // <<<
 {
    RN_Param *param = rn_graph_get_param(data, param_id);
@@ -1678,6 +2267,43 @@ void rn_param_set_number(RN_GraphData *data, RN_Id param_id, float value) // <<<
    }
 } // >>>
 
+int rn_param_get_select(RN_GraphData *data, RN_Id param_id) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   return (param && (param->type == RN_PARAM_SELECT)) ? param->value_select : -1;
+} // >>>
+
+void rn_param_set_select(RN_GraphData *data, RN_Id param_id, int value) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   if (param && (param->type == RN_PARAM_SELECT) && (value >= 0) && (value < param->item_count))
+   {
+      param->value_select = value;
+   }
+} // >>>
+
+const char * rn_param_get_text(RN_GraphData *data, RN_Id param_id) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   return (param && (param->type == RN_PARAM_TEXT)) ? param->value_text : NULL;
+} // >>>
+
+void rn_param_set_text(RN_GraphData *data, RN_Id param_id, const char *value) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   if (!param || (param->type != RN_PARAM_TEXT))
+   {
+      return;
+   }
+
+   char *copy = rn_text_copy(value);
+   if (copy)
+   {
+      free(param->value_text);
+      param->value_text = copy;
+   }
+} // >>>
+
 void rn_param_reset(RN_GraphData *data, RN_Id param_id) // <<<
 {
    RN_Param *param = rn_graph_get_param(data, param_id);
@@ -1688,6 +2314,8 @@ void rn_param_reset(RN_GraphData *data, RN_Id param_id) // <<<
 
    param->value_bool   = param->default_bool;
    param->value_number = param->default_number;
+   param->value_select = param->default_select;
+   rn_param_set_text(data, param_id, param->default_text);
 } // >>>
 
 RN_Id rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
@@ -1738,6 +2366,11 @@ void rn_graph_remove_node(RN_GraphData *data, RN_Id node_id) // <<<
       if (data->params[i].node_id != node_id)
       {
          data->params[param_count++] = data->params[i];
+      }
+      else
+      {
+         free(data->params[i].value_text);
+         free(data->params[i].default_text);
       }
    }
    data->param_count = param_count;
@@ -1805,6 +2438,11 @@ void rn_view_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
+   if (draw->ui->state == RN_UI_DROPDOWN)
+   {
+      rn_ui_draw_dropdown(draw, data);
+   }
+
    // Draw the selection box
    if (draw->ui->state == RN_UI_SELECT && draw->ui->mouse_dragged)
    {
@@ -1938,6 +2576,8 @@ void rn_ui_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
        case RN_UI_SELECT:  rn_ui_update_select(draw, data); break;
        case RN_UI_NODE:    rn_ui_update_node  (draw, data); break;
        case RN_UI_PARAM:   rn_ui_update_param (draw, data); break;
+       case RN_UI_DROPDOWN: rn_ui_update_dropdown(draw, data); break;
+       case RN_UI_EDIT:    rn_ui_update_edit  (draw, data); break;
     }
 } // >>>
 // >>>
