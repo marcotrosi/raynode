@@ -257,7 +257,54 @@ static void link_nodes(RN_GraphData *gd, RN_Id from, const char *output, RN_Id t
    (void)rn_graph_add_link(gd, rn_node_get_pin_id(gd, from, output, RN_PIN_OUTPUT), rn_node_get_pin_id(gd, to, input, RN_PIN_INPUT));
 }
 
-int main(void)
+static void add_example(RN_GraphData *gd, RN_Pool *pool)
+{
+   RN_Id load  = add_node(gd, pool, "Load", 60, 80);
+   RN_Id blur1 = add_node(gd, pool, "Blur", 340, 80);
+   RN_Id blur2 = add_node(gd, pool, "Blur", 340, 260);
+   RN_Id save  = add_node(gd, pool, "Save", 620, 80);
+   RN_Id view  = add_node(gd, pool, "View", 620, 220);
+   RN_Id info  = add_node(gd, pool, "Info", 900, 80);
+   (void)add_node(gd, pool, "Text",  720, 560);
+   (void)add_node(gd, pool, "Types", 60, 560);
+   (void)add_node(gd, pool, "Mix",   340, 560);
+
+   rn_param_set_number(gd, rn_node_get_param_id(gd, blur2, "Radius"), 20.0f); // the other one keeps its default
+
+   link_nodes(gd, load,  "Image", blur1, "Image");
+   link_nodes(gd, load,  "Image", blur2, "Image");
+   link_nodes(gd, blur1, "Image", save,  "Image");
+   link_nodes(gd, blur2, "Image", view,  "Image");
+   link_nodes(gd, blur1, "Image", info,  "Image");
+}
+
+static void set_file(char *file, const char *name)
+{
+   snprintf(file, 1024, "%s", name);
+   SetWindowTitle(TextFormat("RAYNODE DEMO - %s", GetFileName(file)));
+}
+
+// replaces the graph, it stays as it is if the file can't be loaded
+static bool open_graph(RN_GraphData **gd, RN_DrawContext *dc, const char *name, char *file, char *message)
+{
+   char          text[RN_ERROR_MAX];
+   RN_GraphData *loaded = rn_graph_load(dc->pool, dc->view, name, text);
+   if (!loaded)
+   {
+      snprintf(message, RN_ERROR_MAX, "%.60s: %.180s", GetFileName(name), text);
+      return false;
+   }
+
+   rn_ui_reset(dc->ui);
+   rn_graph_free(*gd);
+   *gd = loaded;
+
+   set_file(file, name);
+   snprintf(message, RN_ERROR_MAX, "%.180s", text[0] ? text : TextFormat("Opened %s", GetFileName(name)));
+   return true;
+}
+
+int main(int argc, char **argv)
 {
    const int screenWidth  = 1200;
    const int screenHeight = 800;
@@ -278,39 +325,84 @@ int main(void)
 
    add_types(pool);
 
-   RN_Id load  = add_node(gd, pool, "Load", 60, 80);
-   RN_Id blur1 = add_node(gd, pool, "Blur", 340, 80);
-   RN_Id blur2 = add_node(gd, pool, "Blur", 340, 260);
-   RN_Id save  = add_node(gd, pool, "Save", 620, 80);
-   RN_Id view  = add_node(gd, pool, "View", 620, 220);
-   RN_Id info  = add_node(gd, pool, "Info", 900, 80);
-   (void)add_node(gd, pool, "Text",  720, 560);
-   (void)add_node(gd, pool, "Types", 60, 560);
-   (void)add_node(gd, pool, "Mix",   340, 560);
+   char file[1024]            = "";  // where Cmd+S saves
+   char message[RN_ERROR_MAX] = "";  // shown at the bottom for a few seconds
+   double message_time        = 0.0;
 
-   rn_param_set_number(gd, rn_node_get_param_id(gd, blur2, "Radius"), 20.0f); // the other one keeps its default
-
-   link_nodes(gd, load,  "Image", blur1, "Image");
-   link_nodes(gd, load,  "Image", blur2, "Image");
-   link_nodes(gd, blur1, "Image", save,  "Image");
-   link_nodes(gd, blur2, "Image", view,  "Image");
-   link_nodes(gd, blur1, "Image", info,  "Image");
+   if ((argc > 1) && FileExists(argv[1]))
+   {
+      (void)open_graph(&gd, &dc, argv[1], file, message);
+   }
+   else
+   {
+      add_example(gd, pool);
+      if (argc > 1) set_file(file, argv[1]); // is created by the first Cmd+S
+   }
    //--------------------------------------------------------------------------------------
 
    while(!WindowShouldClose())
    {
+      // a graph can be opened by dropping its file on the window
+      if (IsFileDropped())
+      {
+         FilePathList dropped = LoadDroppedFiles();
+         if (rn_graph_is_running(gd))
+         {
+            snprintf(message, sizeof(message), "Still running, press Esc to cancel first");
+         }
+         else if (dropped.count > 0)
+         {
+            (void)open_graph(&gd, &dc, dropped.paths[0], file, message);
+         }
+         UnloadDroppedFiles(dropped);
+         message_time = 0.0;
+      }
+
       rn_view_update(&dc, gd);
 
       bool menu_open = (ui->state == RN_UI_MENU); // Enter adds a node there
       rn_ui_update(&dc, gd);
 
-      // Shift+Enter runs the selected end nodes or all of them, after the update so that a text field is confirmed first
-      bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-      bool enter = IsKeyPressed(KEY_ENTER)   || IsKeyPressed(KEY_KP_ENTER);
-      if (shift && enter && !menu_open && !rn_graph_is_running(gd) && !rn_graph_run(gd, pool, gv))
+      bool command = IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+      bool shift   = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+      bool enter   = IsKeyPressed(KEY_ENTER)   || IsKeyPressed(KEY_KP_ENTER);
+
+      // Cmd+S saves
+      if (command && IsKeyPressed(KEY_S))
       {
-         printf("Error in %s\n", rn_graph_get_error(gd, NULL));
+         rn_ui_confirm_edit(&dc, gd);
+
+         // never replace a file that the user didn't choose
+         for (int i = 1; file[0] == 0; i++)
+         {
+            const char *name = TextFormat("untitled-%d.graph", i);
+            if (!FileExists(name)) set_file(file, name);
+         }
+         bool ok = rn_graph_save(gd, gv, file);
+         snprintf(message, sizeof(message), ok ? "Saved %.200s" : "Can't save %.200s", file);
+         message_time = 0.0;
+      }
+
+      // Cmd+R or Shift+Enter runs the selected end nodes or all of them, after the update so that a text field is confirmed first
+      if (((command && IsKeyPressed(KEY_R)) || (shift && enter && !menu_open)) && !rn_graph_is_running(gd))
+      {
+         rn_ui_confirm_edit(&dc, gd);
+         if (!rn_graph_run(gd, pool, gv))
+         {
+            printf("Error in %s\n", rn_graph_get_error(gd, NULL));
+            fflush(stdout);
+         }
+      }
+
+      if ((message[0] != 0) && (message_time == 0.0))
+      {
+         message_time = GetTime();
+         printf("%s\n", message);
          fflush(stdout);
+      }
+      if ((message[0] != 0) && (GetTime() - message_time > 5.0))
+      {
+         message[0] = 0;
       }
 
       // BeginMode2D works in real pixels, pan and zoom are in logical screen units
@@ -323,6 +415,7 @@ int main(void)
             /* rn_view_draw (&dc, gd); */
             rn_ui_draw   (&dc, gd);
          EndMode2D();
+         DrawTextEx(st->font, message, (Vector2){10.0f, screenHeight - 24.0f}, st->font_size, st->font_spacing, st->pin_label);
       EndDrawing();
    }
 

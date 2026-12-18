@@ -31,6 +31,10 @@ extern char **environ;
 #define RN_MENU_WIDTH       200.0f
 #define RN_MENU_PADDING     6.0f
 #define RN_MENU_ROWS        12 // more rows can be scrolled
+#define RN_ZOOM_MIN         0.4f
+#define RN_ZOOM_MAX         4.0f
+#define RN_FILE_VERSION     1
+#define RN_FILE_WORDS       7  // one more than the longest line has
 // >>>
 
 // private structs <<<
@@ -76,6 +80,26 @@ struct RN_Job
    FILE            *out;        // temporary files, deleted automatically
    FILE            *err;
 };
+
+typedef struct
+{
+   char *pos;                      // rest of the file
+   int   number;                   // for messages
+   char *words[RN_FILE_WORDS];     // without quotes
+   bool  is_quoted[RN_FILE_WORDS];
+   int   word_count;
+   bool  is_valid;
+} RN_FileLine;
+
+// graph that is being loaded
+typedef struct
+{
+   RN_GraphData *data;
+   RN_Pool      *pool;
+   int          *node_numbers;     // numbers in the file, same index as in data->nodes
+   Vector2       pan;
+   float         zoom;
+} RN_FileGraph;
 // >>>
 
 // private prototypes <<<
@@ -145,7 +169,15 @@ static bool            rn_graph_finish_job(RN_GraphData *data, int job_idx, RN_C
 static bool            rn_job_start(RN_Job *job);
 static bool            rn_job_is_finished(RN_Job *job, bool *is_ok);
 static void            rn_job_kill(RN_Job *job);
-static unsigned char * rn_job_read_file(FILE *file, int *size);
+static unsigned char * rn_file_read(FILE *file, int *size);
+static void            rn_file_write_text(FILE *file, const char *text);
+static void            rn_file_write_number(FILE *file, float value);
+static bool            rn_file_next_line(RN_FileLine *line);
+static void            rn_file_set_message(RN_FileLine *line, char *message, const char *text, bool is_error);
+static bool            rn_file_load_line(RN_FileLine *line, RN_FileGraph *graph, char *message);
+static bool            rn_file_load_param(RN_FileLine *line, RN_GraphData *data, RN_Id param_id);
+static RN_Id           rn_file_get_node_id(RN_FileGraph *graph, const char *number);
+static bool            rn_text_to_number(const char *text, float *value);
 static bool            rn_run_is_end_node(RN_Run *run, RN_Node *n);
 static RN_Id           rn_run_get_param_id(RN_Run *run, const char *name, RN_ParamType type);
 
@@ -1601,7 +1633,7 @@ static void rn_ui_update_zoom(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    // Apply zoom
    draw->view->zoom += draw->ui->mouse_wheel * 0.1f;
-   draw->view->zoom  = Clamp(draw->view->zoom, 0.4f, 4.0f);
+   draw->view->zoom  = Clamp(draw->view->zoom, RN_ZOOM_MIN, RN_ZOOM_MAX);
 
    // Adjust Pan so the point under mouse remains stationary
    // New Offset = MouseScreen - (MouseWorld * NewZoom)
@@ -2316,6 +2348,18 @@ static int rn_text_prev(const char *text, int pos) // <<<
    return pos;
 } // >>>
 
+static bool rn_text_to_number(const char *text, float *value) // <<<
+{
+   char  *end    = NULL;
+   float  number = strtof(text, &end);
+   if ((end == text) || (*end != 0) || !isfinite(number))
+   {
+      return false;
+   }
+   *value = number;
+   return true;
+} // >>>
+
 static char * rn_text_copy(const char *text) // <<<
 {
    if (!text) text = "";
@@ -2529,8 +2573,8 @@ static bool rn_graph_finish_job(RN_GraphData *data, int job_idx, RN_CommandResul
 
    int            out_size = 0;
    int            err_size = 0;
-   unsigned char *output   = rn_job_read_file(job.out, &out_size);
-   unsigned char *error    = rn_job_read_file(job.err, &err_size);
+   unsigned char *output   = rn_file_read(job.out, &out_size);
+   unsigned char *error    = rn_file_read(job.err, &err_size);
 
    result.output = output ? output : (const unsigned char *)"";
    result.size   = out_size;
@@ -2582,7 +2626,7 @@ static void rn_graph_cancel_job(RN_GraphData *data, int job_idx) // <<<
    strcpy(data->error_text, error_text);
 } // >>>
 
-static unsigned char * rn_job_read_file(FILE *file, int *size) // <<<
+static unsigned char * rn_file_read(FILE *file, int *size) // <<<
 {
    *size = 0;
    if (!file) return NULL;
@@ -2597,6 +2641,243 @@ static unsigned char * rn_job_read_file(FILE *file, int *size) // <<<
    *size          = (int)fread(content, 1, length, file);
    content[*size] = 0;
    return content;
+} // >>>
+
+static void rn_file_write_text(FILE *file, const char *text) // <<<
+{
+   fputc('"', file);
+   for (const char *c = text ? text : ""; *c != 0; c++)
+   {
+      switch (*c)
+      {
+         case '"':  fputs("\\\"", file); break;
+         case '\\': fputs("\\\\", file); break;
+         case '\n': fputs("\\n",  file); break;
+         case '\r': fputs("\\r",  file); break;
+         default:   fputc(*c, file);     break;
+      }
+   }
+   fputc('"', file);
+} // >>>
+
+static void rn_file_write_number(FILE *file, float value) // <<<
+{
+   // as short as possible without losing precision
+   char text[64];
+   for (int digits = 6; digits <= 9; digits++)
+   {
+      snprintf(text, sizeof(text), "%.*g", digits, value);
+      if (strtof(text, NULL) == value) break;
+   }
+   fputs(text, file);
+} // >>>
+
+static bool rn_file_next_line(RN_FileLine *line) // <<<
+{
+   // splits the next line that is not empty into words, returns false at the end of the file
+   line->word_count = 0;
+   line->is_valid   = true;
+
+   while ((line->word_count == 0) && line->is_valid && (*line->pos != 0))
+   {
+      char *read = line->pos;
+      char *end  = read + strcspn(read, "\n");
+      line->pos  = (*end != 0) ? end + 1 : end;
+      *end       = 0;
+      line->number++;
+
+      while (line->is_valid)
+      {
+         read += strspn(read, " \t\r");
+         if (*read == 0) break;
+
+         if (line->word_count == RN_FILE_WORDS)
+         {
+            line->is_valid = false;
+            break;
+         }
+
+         // the word is written back without quotes and backslashes, it can only get shorter
+         bool  is_quoted = (*read == '"');
+         char *write     = read;
+         line->words    [line->word_count] = write;
+         line->is_quoted[line->word_count] = is_quoted;
+         line->word_count++;
+
+         if (is_quoted)
+         {
+            read++;
+            while ((*read != 0) && (*read != '"'))
+            {
+               if ((*read == '\\') && (read[1] != 0))
+               {
+                  read++;
+                  *write++ = (*read == 'n') ? '\n' : (*read == 'r') ? '\r' : *read;
+                  read++;
+               }
+               else *write++ = *read++;
+            }
+            line->is_valid = (*read == '"') && ((read[1] == 0) || strchr(" \t\r", read[1]));
+            if (*read == '"') read++;
+         }
+         else
+         {
+            read += strcspn(read, " \t\r");
+            write = read;
+         }
+
+         bool is_end = (*read == 0);
+         *write      = 0;
+         if (is_end) break;
+         if (!is_quoted) read++; // was a space, now it is the end of the word
+      }
+   }
+   return (line->word_count > 0) || !line->is_valid;
+} // >>>
+
+static void rn_file_set_message(RN_FileLine *line, char *message, const char *text, bool is_error) // <<<
+{
+   TraceLog(LOG_WARNING, "RAYNODE: Line %d: %s", line->number, text);
+
+   // an error is more important than the things that were ignored before, otherwise keep the first one
+   if (message && (is_error || (message[0] == 0)))
+   {
+      snprintf(message, RN_ERROR_MAX, "Line %d: %s", line->number, text);
+   }
+} // >>>
+
+static RN_Id rn_file_get_node_id(RN_FileGraph *graph, const char *number) // <<<
+{
+   for (int i = 0; i < graph->data->node_count; i++)
+   {
+      if (graph->node_numbers[i] == atoi(number))
+      {
+         return graph->data->nodes[i].id;
+      }
+   }
+   return RN_NO_ID;
+} // >>>
+
+static bool rn_file_load_param(RN_FileLine *line, RN_GraphData *data, RN_Id param_id) // <<<
+{
+   // returns false if the value doesn't fit, then the param keeps its default
+   RN_Param   *param     = rn_graph_get_param(data, param_id);
+   const char *value     = line->words[2];
+   bool        is_quoted = line->is_quoted[2];
+   float       number    = 0.0f;
+
+   if (!param) return false;
+
+   switch (param->type)
+   {
+      case RN_PARAM_BOOL:
+         if (is_quoted || ((strcmp(value, "on") != 0) && (strcmp(value, "off") != 0))) return false;
+         rn_param_set_bool(data, param_id, strcmp(value, "on") == 0);
+         return true;
+
+      case RN_PARAM_NUMBER:
+         if (is_quoted || !rn_text_to_number(value, &number)) return false;
+         rn_param_set_number(data, param_id, number);
+         return true;
+
+      case RN_PARAM_SELECT:
+         for (int i = 0; is_quoted && (i < param->item_count); i++)
+         {
+            if (strcmp(param->items[i], value) == 0)
+            {
+               rn_param_set_select(data, param_id, i);
+               return true;
+            }
+         }
+         return false;
+
+      case RN_PARAM_TEXT:
+         if (!is_quoted) return false;
+         rn_param_set_text(data, param_id, value);
+         return true;
+
+      default:
+         return false;
+   }
+} // >>>
+
+static bool rn_file_load_line(RN_FileLine *line, RN_FileGraph *graph, char *message) // <<<
+{
+   // returns false if the file can't be loaded, things that don't exist anymore are only ignored
+   RN_GraphData  *data  = graph->data;
+   char         **words = line->words;
+   int            count = line->is_valid ? line->word_count : 0;
+   float          x = 0.0f, y = 0.0f, zoom = 1.0f;
+
+   if ((count == 4) && (strcmp(words[0], "view") == 0) && rn_text_to_number(words[1], &x) && rn_text_to_number(words[2], &y) && rn_text_to_number(words[3], &zoom))
+   {
+      graph->pan  = (Vector2){x, y};
+      graph->zoom = Clamp(zoom, RN_ZOOM_MIN, RN_ZOOM_MAX);
+      return true;
+   }
+
+   if (((count == 5) || ((count == 6) && (strcmp(words[5], "closed") == 0))) && (strcmp(words[0], "node") == 0) && (atoi(words[1]) > 0) && rn_text_to_number(words[3], &x) && rn_text_to_number(words[4], &y))
+   {
+      if (rn_file_get_node_id(graph, words[1]) != RN_NO_ID)
+      {
+         rn_file_set_message(line, message, TextFormat("Node %s exists twice", words[1]), true);
+         return false;
+      }
+
+      RN_Id node_id = rn_graph_add_node_from_type(data, graph->pool, rn_pool_get_type_id(graph->pool, words[2]));
+      if (node_id == RN_NO_ID)
+      {
+         // without the node it would be lost when the graph is saved again
+         rn_file_set_message(line, message, TextFormat("Unknown node type \"%s\"", words[2]), true);
+         return false;
+      }
+
+      graph->node_numbers = realloc(graph->node_numbers, sizeof(int) * data->node_count);
+      graph->node_numbers[data->node_count - 1] = atoi(words[1]);
+
+      rn_node_set_pos(data, node_id, (Vector2){x, y});
+      rn_graph_get_node(data, node_id)->is_closed = (count == 6);
+      return true;
+   }
+
+   if ((count == 3) && (strcmp(words[0], "param") == 0) && (data->node_count > 0))
+   {
+      RN_Node *n        = &data->nodes[data->node_count - 1];
+      RN_Id    param_id = rn_node_get_param_id(data, n->id, words[1]);
+
+      if (param_id == RN_NO_ID)
+      {
+         rn_file_set_message(line, message, TextFormat("%s has no \"%s\", ignored", n->label, words[1]), false);
+      }
+      else if (!rn_file_load_param(line, data, param_id))
+      {
+         rn_file_set_message(line, message, TextFormat("\"%s\" doesn't fit to %s of %s, ignored", words[2], words[1], n->label), false);
+      }
+      return true;
+   }
+
+   if ((count == 5) && (strcmp(words[0], "link") == 0))
+   {
+      RN_Id from_node_id = rn_file_get_node_id(graph, words[1]);
+      RN_Id to_node_id   = rn_file_get_node_id(graph, words[3]);
+
+      if ((from_node_id == RN_NO_ID) || (to_node_id == RN_NO_ID))
+      {
+         rn_file_set_message(line, message, "The link needs a node that doesn't exist", true);
+         return false;
+      }
+
+      RN_Id from_pin_id = rn_node_get_pin_id(data, from_node_id, words[2], RN_PIN_OUTPUT);
+      RN_Id to_pin_id   = rn_node_get_pin_id(data, to_node_id,   words[4], RN_PIN_INPUT);
+      if (rn_graph_add_link(data, from_pin_id, to_pin_id) == RN_NO_ID)
+      {
+         rn_file_set_message(line, message, TextFormat("Link from \"%s\" to \"%s\" is not possible, ignored", words[2], words[4]), false);
+      }
+      return true;
+   }
+
+   rn_file_set_message(line, message, "Can't be read", true);
+   return false;
 } // >>>
 
 #if defined(_WIN32)
@@ -3266,6 +3547,151 @@ void rn_graph_free(RN_GraphData *data) // <<<
    free(data);
 } // >>>
 
+bool rn_graph_save(RN_GraphData *data, RN_GraphView *view, const char *file) // <<<
+{
+   if (!file || (file[0] == 0))
+   {
+      return false;
+   }
+
+   // the file gets its real name when it is complete, so the old one is not lost if something goes wrong
+   size_t  size = strlen(file) + sizeof(".part");
+   char   *part = malloc(size);
+   if (!part)
+   {
+      return false;
+   }
+   snprintf(part, size, "%s.part", file);
+
+   FILE *out = fopen(part, "wb");
+   if (!out)
+   {
+      free(part);
+      return false;
+   }
+
+   fprintf(out, "raynode %d\n", RN_FILE_VERSION);
+   if (view)
+   {
+      fputs("view ", out);
+      rn_file_write_number(out, view->pan.x);
+      fputc(' ', out);
+      rn_file_write_number(out, view->pan.y);
+      fputc(' ', out);
+      rn_file_write_number(out, view->zoom);
+      fputc('\n', out);
+   }
+
+   // nodes are numbered in drawing order
+   for (int i = 0; i < data->node_count; i++)
+   {
+      RN_Node *n = &data->nodes[i];
+
+      fprintf(out, "\nnode %d ", i + 1);
+      rn_file_write_text(out, n->type);
+      fputc(' ', out);
+      rn_file_write_number(out, n->x);
+      fputc(' ', out);
+      rn_file_write_number(out, n->y);
+      fputs(n->is_closed ? " closed\n" : "\n", out);
+
+      for (int j = 0; j < data->param_count; j++)
+      {
+         RN_Param *param = &data->params[j];
+         if ((param->node_id != n->id) || rn_param_is_display(param)) continue;
+
+         fputs("   param ", out);
+         rn_file_write_text(out, param->name);
+         fputc(' ', out);
+         switch (param->type)
+         {
+            case RN_PARAM_BOOL:   fputs(param->value_bool ? "on" : "off", out); break;
+            case RN_PARAM_NUMBER: rn_file_write_number(out, param->value_number); break;
+            case RN_PARAM_SELECT: rn_file_write_text(out, (param->item_count > 0) ? param->items[param->value_select] : ""); break;
+            default:              rn_file_write_text(out, param->value_text); break;
+         }
+         fputc('\n', out);
+      }
+   }
+
+   if (data->link_count > 0) fputc('\n', out);
+   for (int i = 0; i < data->link_count; i++)
+   {
+      RN_Pin *from = rn_graph_get_pin(data, data->links[i].from_pin);
+      RN_Pin *to   = rn_graph_get_pin(data, data->links[i].to_pin);
+      if (!from || !to) continue;
+
+      fprintf(out, "link %d ", rn_graph_get_node_index(data, from->node_id) + 1);
+      rn_file_write_text(out, from->name);
+      fprintf(out, " %d ", rn_graph_get_node_index(data, to->node_id) + 1);
+      rn_file_write_text(out, to->name);
+      fputc('\n', out);
+   }
+
+   bool is_ok = !ferror(out);
+   is_ok      = (fclose(out) == 0) && is_ok;
+#if defined(_WIN32)
+   if (is_ok) remove(file); // rename doesn't replace files there
+#endif
+   is_ok      = is_ok && (rename(part, file) == 0);
+   if (!is_ok) remove(part);
+   free(part);
+   return is_ok;
+} // >>>
+
+RN_GraphData * rn_graph_load(RN_Pool *pool, RN_GraphView *view, const char *file, char *message) // <<<
+{
+   if (message) message[0] = 0;
+
+   FILE *in   = (pool && file && !DirectoryExists(file)) ? fopen(file, "rb") : NULL;
+   int   size = 0;
+   char *text = (char *)rn_file_read(in, &size);
+   if (in) fclose(in);
+   if (!text)
+   {
+      if (message) snprintf(message, RN_ERROR_MAX, "Can't open the file");
+      return NULL;
+   }
+
+   RN_FileLine  line  = { .pos = text };
+   RN_FileGraph graph = { .data = rn_graph_new(), .pool = pool, .zoom = 1.0f };
+   bool         is_ok = (graph.data != NULL);
+
+   // the first line tells what it is
+   if (is_ok && ((strlen(text) != (size_t)size) || !rn_file_next_line(&line) || !line.is_valid || (line.word_count != 2) || (strcmp(line.words[0], "raynode") != 0) || (atoi(line.words[1]) <= 0)))
+   {
+      if (message) snprintf(message, RN_ERROR_MAX, "This is not a raynode file");
+      is_ok = false;
+   }
+   else if (is_ok && (atoi(line.words[1]) > RN_FILE_VERSION))
+   {
+      if (message) snprintf(message, RN_ERROR_MAX, "The file was made by a newer version of raynode");
+      is_ok = false;
+   }
+
+   while (is_ok && rn_file_next_line(&line))
+   {
+      is_ok = rn_file_load_line(&line, &graph, message);
+   }
+
+   free(graph.node_numbers);
+   free(text);
+
+   if (!is_ok)
+   {
+      if (graph.data) rn_graph_free(graph.data);
+      return NULL;
+   }
+
+   if (view)
+   {
+      view->pan  = graph.pan;
+      view->zoom = graph.zoom;
+      rn_view_clear_selection(view);
+   }
+   return graph.data;
+} // >>>
+
 RN_UIContext * rn_ui_new(void) // <<<
 {
    RN_UIContext *ui = malloc(sizeof *ui);
@@ -3285,6 +3711,25 @@ void rn_ui_free(RN_UIContext *ui) // <<<
    }
    free(ui->menu_rows);
    free(ui);
+} // >>>
+
+void rn_ui_confirm_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   if (draw->ui->state == RN_UI_EDIT)
+   {
+      rn_ui_close_edit(draw, data, true);
+   }
+} // >>>
+
+void rn_ui_reset(RN_UIContext *ui) // <<<
+{
+   // only the memory for the menu is kept
+   RN_MenuRow *menu_rows         = ui->menu_rows;
+   int         menu_row_capacity = ui->menu_row_capacity;
+
+   memset(ui, 0, sizeof *ui);
+   ui->menu_rows         = menu_rows;
+   ui->menu_row_capacity = menu_row_capacity;
 } // >>>
 
 RN_GraphView * rn_view_new(void) // <<<

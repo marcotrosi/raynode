@@ -478,12 +478,24 @@ extern RN_UIContext * rn_ui_new(void);
 extern void           rn_ui_free(RN_UIContext *ui);
 extern void           rn_ui_update(RN_DrawContext *draw, RN_GraphData *data); // Escape closes dropdowns and text fields or cancels a run, use SetExitKey(KEY_NULL) so that raylib doesn't quit
 
+extern void           rn_ui_confirm_edit(RN_DrawContext *draw, RN_GraphData *data); // takes over the text that is typed at the moment, call it before saving or running
+extern void           rn_ui_reset(RN_UIContext *ui);                             // has to be called if another graph is used
+
 extern RN_GraphView * rn_view_new(void);
 extern void           rn_view_free(RN_GraphView *view);
 extern void           rn_view_update(RN_DrawContext *draw, RN_GraphData *data);
 
 extern RN_GraphData * rn_graph_new(void);
 extern void           rn_graph_free(RN_GraphData *data);
+
+// text file with the nodes, their values and links, and with pan and zoom of the view, view can be NULL
+// only nodes made from a type can be loaded again, results in displays are not saved
+extern bool           rn_graph_save(RN_GraphData *data, RN_GraphView *view, const char *file);
+
+// returns a new graph or NULL if it failed, then the view is not changed
+// message needs RN_ERROR_MAX bytes or can be NULL, it tells why it failed, or what was ignored if there is a graph, otherwise it is empty
+// to replace a graph call rn_ui_reset and free the old one, do it before rn_view_update
+extern RN_GraphData * rn_graph_load(RN_Pool *pool, RN_GraphView *view, const char *file, char *message);
 
 extern RN_Style     * rn_style_new(RN_Theme theme);
 extern void           rn_style_free(RN_Style *style);
