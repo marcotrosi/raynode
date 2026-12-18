@@ -120,7 +120,9 @@ typedef enum
    RN_PARAM_BOOL,
    RN_PARAM_NUMBER,
    RN_PARAM_SELECT,
-   RN_PARAM_TEXT
+   RN_PARAM_TEXT,
+   RN_PARAM_DISPLAY_IMAGE, // displays are read only, they show the result of an action
+   RN_PARAM_DISPLAY_TEXT
 } RN_ParamType;
 
 typedef enum
@@ -194,8 +196,12 @@ typedef struct
    int           default_select;
    const char  **items;        // not copied, has to stay valid like the names
    int           item_count;
-   char         *value_text;   // RN_PARAM_TEXT, owned by the param
+   char         *value_text;   // RN_PARAM_TEXT and RN_PARAM_DISPLAY_TEXT, owned by the param
    char         *default_text;
+   float         display_width; // RN_PARAM_DISPLAY_*, min width
+   int           display_rows;  // height in rows
+   Image         image;         // RN_PARAM_DISPLAY_IMAGE, only until it is drawn and turned into a texture
+   Texture2D     texture;
 } RN_Param;
 
 typedef struct
@@ -409,6 +415,7 @@ typedef struct
     Color node_bg;
     Color node_border;
     Color node_highlight;
+    Color node_error;
     Color node_title_bg;
     Color node_title_fg;
     Color pin_label;
@@ -477,11 +484,14 @@ extern bool   rn_type_add_param_number(RN_Pool *pool, RN_Id type_id, const char 
 extern bool   rn_type_add_param_select(RN_Pool *pool, RN_Id type_id, const char *name, const char **items, int item_count, int value);
 extern bool   rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *name, const char *value);
 
+extern bool   rn_type_add_display_image(RN_Pool *pool, RN_Id type_id, const char *name, float width, int row_count);
+extern bool   rn_type_add_display_text(RN_Pool *pool, RN_Id type_id, const char *name, float width, int row_count);
 extern bool   rn_type_set_action(RN_Pool *pool, RN_Id type_id, RN_Action action, void *userdata);
 extern void   rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value);
 
-// runs all end nodes (nodes with an action but without outputs) and everything they depend on
-extern bool         rn_graph_run(RN_GraphData *data, RN_Pool *pool);
+// runs the end nodes (nodes with an action but without outputs) and everything they depend on
+// if there are selected end nodes in the view only those are used, view can be NULL
+extern bool         rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view);
 extern const char * rn_graph_get_error(RN_GraphData *data, RN_Id *node_id); // why the last run failed, node_id can be NULL
 
 // only for actions, the graph must not be changed while it is running
@@ -493,6 +503,8 @@ extern bool         rn_run_get_bool(RN_Run *run, const char *name);
 extern float        rn_run_get_number(RN_Run *run, const char *name);
 extern int          rn_run_get_select(RN_Run *run, const char *name);
 extern const char * rn_run_get_text(RN_Run *run, const char *name);
+extern bool         rn_run_set_image(RN_Run *run, const char *name, Image image);      // shows it in a display, the image is freed by raynode
+extern bool         rn_run_set_text(RN_Run *run, const char *name, const char *text);  // shows it in a display
 extern void       * rn_run_get_userdata(RN_Run *run);
 extern RN_Id        rn_run_get_node_id(RN_Run *run);
 extern bool         rn_run_error(RN_Run *run, const char *text); // always returns false, so that an action can return it
@@ -515,6 +527,8 @@ extern RN_Id  rn_node_add_param_bool(RN_GraphData *data, RN_Id node_id, const ch
 extern RN_Id  rn_node_add_param_number(RN_GraphData *data, RN_Id node_id, const char *name, float value, float min, float max, float step);
 extern RN_Id  rn_node_add_param_select(RN_GraphData *data, RN_Id node_id, const char *name, const char **items, int item_count, int value);
 extern RN_Id  rn_node_add_param_text(RN_GraphData *data, RN_Id node_id, const char *name, const char *value);
+extern RN_Id  rn_node_add_display_image(RN_GraphData *data, RN_Id node_id, const char *name, float width, int row_count);
+extern RN_Id  rn_node_add_display_text(RN_GraphData *data, RN_Id node_id, const char *name, float width, int row_count);
 extern bool   rn_param_get_bool(RN_GraphData *data, RN_Id param_id);
 extern void   rn_param_set_bool(RN_GraphData *data, RN_Id param_id, bool value);
 extern float  rn_param_get_number(RN_GraphData *data, RN_Id param_id);
@@ -523,6 +537,7 @@ extern int    rn_param_get_select(RN_GraphData *data, RN_Id param_id); // index 
 extern void   rn_param_set_select(RN_GraphData *data, RN_Id param_id, int value);
 extern const char * rn_param_get_text(RN_GraphData *data, RN_Id param_id); // valid until the text changes
 extern void   rn_param_set_text(RN_GraphData *data, RN_Id param_id, const char *value);
+extern void   rn_param_set_image(RN_GraphData *data, RN_Id param_id, Image image); // the image is freed by raynode
 extern void   rn_param_reset(RN_GraphData *data, RN_Id param_id); // back to the value it was added with
 
 extern RN_Id  rn_node_get_pin_id(RN_GraphData *data, RN_Id node_id, const char *name, RN_PinDirection dir);

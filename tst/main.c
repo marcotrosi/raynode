@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+extern char **environ;
 
 // An ImageMagick command is passed from node to node <<<
 // a list of arguments and not one string, so file names can contain spaces
@@ -57,6 +61,74 @@ static void command_print(const Command *command)
    printf("\n");
    fflush(stdout);
 }
+
+// reads a temporary file, always ends with a 0 so that it can be used as text
+static unsigned char * read_all(FILE *file, int *size)
+{
+   fseek(file, 0, SEEK_END);
+   *size = (int)ftell(file);
+   rewind(file);
+
+   unsigned char *content = malloc(*size + 1);
+   *size = (int)fread(content, 1, *size, file);
+   content[*size] = 0;
+   return content;
+}
+
+// executes the command and returns what it has written to stdout, NULL if it failed
+static unsigned char * command_execute(RN_Run *run, const Command *command, int *size)
+{
+   FILE *out = tmpfile(); // both are deleted automatically
+   FILE *err = tmpfile();
+   if (!out || !err)
+   {
+      if (out) fclose(out);
+      if (err) fclose(err);
+      rn_run_error(run, "Can't create a temporary file");
+      return NULL;
+   }
+
+   char **argv = calloc(command->count + 2, sizeof(char *));
+   argv[0] = "magick";
+   memcpy(argv + 1, command->args, sizeof(char *) * command->count);
+
+   // no shell is involved, so file names can't be misunderstood as commands
+   posix_spawn_file_actions_t actions;
+   posix_spawn_file_actions_init(&actions);
+   posix_spawn_file_actions_adddup2(&actions, fileno(out), 1);
+   posix_spawn_file_actions_adddup2(&actions, fileno(err), 2);
+
+   pid_t pid     = 0;
+   int   status  = 0;
+   bool  started = (posix_spawnp(&pid, "magick", &actions, NULL, argv, environ) == 0) && (waitpid(pid, &status, 0) == pid);
+   posix_spawn_file_actions_destroy(&actions);
+   free(argv);
+
+   unsigned char *result = NULL;
+   if (!started)
+   {
+      rn_run_error(run, "Can't start magick, is ImageMagick installed?");
+   }
+   else if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0))
+   {
+      // first line without the position in the source code of ImageMagick
+      int   length = 0;
+      char *text   = (char *)read_all(err, &length);
+      char *end    = strstr(text, " @ ");
+      if (end) *end = 0;
+      text[strcspn(text, "\n")] = 0;
+      rn_run_error(run, text[0] ? text : "ImageMagick failed");
+      free(text);
+   }
+   else
+   {
+      result = read_all(out, size);
+   }
+
+   fclose(out);
+   fclose(err);
+   return result;
+}
 // >>>
 
 // Actions <<<
@@ -101,6 +173,52 @@ static bool save_action(RN_Run *run)
    command_free(result);
    return true;
 }
+
+static bool view_action(RN_Run *run)
+{
+   Command *image = rn_run_get_input(run, "Image");
+   if (!image) return rn_run_error(run, "Image is not connected");
+
+   // only the first frame, not bigger than needed and written to stdout instead of a file
+   Command *command = command_copy(image);
+   command_add(command, "-delete");
+   command_add(command, "1--1");
+   command_add(command, "-resize");
+   command_add(command, "800x800>");
+   command_add(command, "-depth");
+   command_add(command, "8");
+   command_add(command, "PNG:-");
+
+   int            size   = 0;
+   unsigned char *result = command_execute(run, command, &size);
+   command_free(command);
+   if (!result) return false;
+
+   Image preview = LoadImageFromMemory(".png", result, size);
+   free(result);
+   if (!preview.data) return rn_run_error(run, "Can't read the result of ImageMagick");
+   return rn_run_set_image(run, "Preview", preview);
+}
+
+static bool info_action(RN_Run *run)
+{
+   Command *image = rn_run_get_input(run, "Image");
+   if (!image) return rn_run_error(run, "Image is not connected");
+
+   Command *command = command_copy(image);
+   command_add(command, "-format");
+   command_add(command, "Size: %w x %h\\nFormat: %m\\nColors: %[colorspace], %z bit\\nUnique colors: %k\\n");
+   command_add(command, "info:-");
+
+   int            size   = 0;
+   unsigned char *result = command_execute(run, command, &size);
+   command_free(command);
+   if (!result) return false;
+
+   bool ok = rn_run_set_text(run, "Info", (const char *)result);
+   free(result);
+   return ok;
+}
 // >>>
 
 static void add_types(RN_Pool *pool)
@@ -113,7 +231,7 @@ static void add_types(RN_Pool *pool)
 
    RN_Id load = rn_pool_add_type(pool, "Load", "Load Image", "Input/Output");
    rn_type_add_pin         (pool, load, "Image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
-   rn_type_add_param_text  (pool, load, "File", "input.png");
+   rn_type_add_param_text  (pool, load, "File", "logo:"); // test image that is part of ImageMagick
    rn_type_set_action      (pool, load, load_action, NULL);
 
    RN_Id blur = rn_pool_add_type(pool, "Blur", NULL, "Filter");
@@ -129,6 +247,16 @@ static void add_types(RN_Pool *pool)
    rn_type_add_param_text  (pool, save, "File", "output.png");
    rn_type_add_param_select(pool, save, "Format", formats, 4, 0);
    rn_type_set_action      (pool, save, save_action, NULL);
+
+   RN_Id view = rn_pool_add_type(pool, "View", "View Image", "Input/Output");
+   rn_type_add_pin          (pool, view, "Image", RN_PIN_INPUT, RN_PIN_IMAGE);
+   rn_type_add_display_image(pool, view, "Preview", 240.0f, 8);
+   rn_type_set_action       (pool, view, view_action, NULL);
+
+   RN_Id info = rn_pool_add_type(pool, "Info", "Image Info", "Input/Output");
+   rn_type_add_pin          (pool, info, "Image", RN_PIN_INPUT, RN_PIN_IMAGE);
+   rn_type_add_display_text (pool, info, "Info", 200.0f, 4);
+   rn_type_set_action       (pool, info, info_action, NULL);
 
    RN_Id text = rn_pool_add_type(pool, "Text", "Draw Text", "Draw");
    rn_type_add_pin         (pool, text, "Text",  RN_PIN_INPUT,  RN_PIN_TEXT);
@@ -166,8 +294,8 @@ static void link_nodes(RN_GraphData *gd, RN_Id from, const char *output, RN_Id t
 
 int main(void)
 {
-   const int screenWidth  = 800;
-   const int screenHeight = 600;
+   const int screenWidth  = 1200;
+   const int screenHeight = 800;
    /* SetConfigFlags(FLAG_MSAA_4X_HINT); */
    SetConfigFlags(FLAG_WINDOW_HIGHDPI);
    InitWindow(screenWidth, screenHeight, "RAYNODE DEMO");
@@ -185,19 +313,23 @@ int main(void)
 
    add_types(pool);
 
-   RN_Id load  = add_node(gd, pool, "Load", 100, 100);
-   RN_Id blur1 = add_node(gd, pool, "Blur", 400, 150);
-   RN_Id blur2 = add_node(gd, pool, "Blur", 400, 295);
-   RN_Id save  = add_node(gd, pool, "Save", 600, 200);
-   (void)add_node(gd, pool, "Text",  600, 330);
-   (void)add_node(gd, pool, "Types", 100, 300);
-   (void)add_node(gd, pool, "Mix",   400, 440);
+   RN_Id load  = add_node(gd, pool, "Load", 60, 80);
+   RN_Id blur1 = add_node(gd, pool, "Blur", 340, 80);
+   RN_Id blur2 = add_node(gd, pool, "Blur", 340, 260);
+   RN_Id save  = add_node(gd, pool, "Save", 620, 80);
+   RN_Id view  = add_node(gd, pool, "View", 620, 220);
+   RN_Id info  = add_node(gd, pool, "Info", 900, 80);
+   (void)add_node(gd, pool, "Text",  720, 560);
+   (void)add_node(gd, pool, "Types", 60, 560);
+   (void)add_node(gd, pool, "Mix",   340, 560);
 
    rn_param_set_number(gd, rn_node_get_param_id(gd, blur2, "Radius"), 20.0f); // the other one keeps its default
 
    link_nodes(gd, load,  "Image", blur1, "Image");
    link_nodes(gd, load,  "Image", blur2, "Image");
    link_nodes(gd, blur1, "Image", save,  "Image");
+   link_nodes(gd, blur2, "Image", view,  "Image");
+   link_nodes(gd, blur1, "Image", info,  "Image");
    //--------------------------------------------------------------------------------------
 
    while(!WindowShouldClose())
@@ -207,10 +339,10 @@ int main(void)
       bool menu_open = (ui->state == RN_UI_MENU); // Enter adds a node there
       rn_ui_update(&dc, gd);
 
-      // Shift+Enter runs the graph, after the update so that a text field is confirmed first
+      // Shift+Enter runs the selected end nodes or all of them, after the update so that a text field is confirmed first
       bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
       bool enter = IsKeyPressed(KEY_ENTER)   || IsKeyPressed(KEY_KP_ENTER);
-      if (shift && enter && !menu_open && !rn_graph_run(gd, pool))
+      if (shift && enter && !menu_open && !rn_graph_run(gd, pool, gv))
       {
          printf("Error in %s\n", rn_graph_get_error(gd, NULL));
          fflush(stdout);

@@ -17,6 +17,7 @@
 #define RN_PARAM_BAR_HEIGHT 2.0f
 #define RN_PARAM_PADDING    6.0f
 #define RN_PARAM_ARROW_SIZE 6.0f
+#define RN_ERROR_WIDTH      220.0f
 #define RN_MENU_WIDTH       200.0f
 #define RN_MENU_PADDING     6.0f
 #define RN_MENU_ROWS        12 // more rows can be scrolled
@@ -102,6 +103,7 @@ static int             rn_text_next(const char *text, int pos);
 static int             rn_text_prev(const char *text, int pos);
 static char *          rn_text_copy(const char *text);
 static float           rn_text_measure_range(RN_DrawContext *draw, const char *text, int start, int end);
+static float           rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectangle rec, Color color, bool measure_only);
 static void            rn_text_draw_range(RN_DrawContext *draw, const char *text, int start, int end, Vector2 pos, Color color);
 
 static Rectangle       rn_ui_get_select_rec(RN_DrawContext *draw);
@@ -137,6 +139,7 @@ static float           rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *da
 static void            rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
 static void            rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
 static void            rn_node_draw_title(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
+static void            rn_node_draw_error(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_node_draw_body (RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
 static bool            rn_node_contains_pos(RN_Node *n, Vector2 pos);
 static RN_Id           rn_node_at_pos(RN_GraphData *data, Vector2 pos);
@@ -155,6 +158,9 @@ static float           rn_param_calc_value_width(RN_DrawContext *draw, RN_Param 
 static void            rn_param_calc_layout(RN_DrawContext *draw, RN_Param *param, RN_NodeLayout *node_layout, RN_ParamLayout *layout, int row);
 static bool            rn_param_is_whole(RN_Param *param);
 static int             rn_param_count_decimals(RN_Param *param);
+static void            rn_param_free(RN_Param *param);
+static bool            rn_param_is_display(RN_Param *param);
+static void            rn_param_draw_display(RN_DrawContext *draw, RN_Param *param, Rectangle rec);
 static const char *    rn_param_format_number(RN_Param *param, float value);
 static float           rn_param_calc_drag(RN_Param *param, float start_value, float distance, bool fine);
 static bool            rn_param_is_number(RN_GraphData *data, RN_Id param_id);
@@ -456,10 +462,11 @@ static bool rn_node_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *i
    }
    else if (it->param)
    {
-      // a param has its own row, pins that follow start below
-      it->row     = it->row_count;
-      it->in_row  = it->row + 1;
-      it->out_row = it->row + 1;
+      // a param has its own row, a display more than one, pins that follow start below
+      it->row       = it->row_count;
+      it->row_count = it->row + (rn_param_is_display(it->param) ? it->param->display_rows : 1);
+      it->in_row    = it->row_count;
+      it->out_row   = it->row_count;
       it->param_idx++;
    }
    else
@@ -498,7 +505,7 @@ static float rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *data, RN_Nod
 
          if (it.param)
          {
-            left_width  = rn_measure_text(draw, it.param->name);
+            left_width  = rn_param_is_display(it.param) ? 0.0f : rn_measure_text(draw, it.param->name);
             right_width = rn_param_calc_value_width(draw, it.param);
          }
          else if (it.pin->direction == RN_PIN_INPUT)
@@ -594,7 +601,28 @@ static void rn_node_draw_body(RN_DrawContext *draw, RN_GraphData *data, RN_Node 
       border_color     = draw->style->node_highlight;
       border_thickness = draw->style->node_highlight_thickness;
    }
+   else if (n->id == data->error_node_id)
+   {
+      border_color     = draw->style->node_error;
+      border_thickness = draw->style->node_highlight_thickness;
+   }
    DrawRectangleRoundedLinesEx(layout->node_rec, layout->node_roundness, layout->segments, border_thickness, border_color);
+} // >>>
+
+static void rn_node_draw_error(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   RN_NodeLayout *layout = (data->error_node_id != RN_NO_ID) ? rn_view_get_node_layout(draw->view, data->error_node_id) : NULL;
+   if (!layout || !rn_graph_get_node(data, data->error_node_id)) return;
+
+   // message below the node
+   float     padding  = RN_PARAM_PADDING;
+   Rectangle rec      = { layout->node_rec.x, layout->node_rec.y + layout->node_rec.height + padding, fmaxf(layout->node_rec.width, RN_ERROR_WIDTH), 0.0f };
+   Rectangle text_rec = { rec.x + padding, rec.y + padding, rec.width - (padding * 2.0f), draw->style->font_size * 8.0f };
+   rec.height         = rn_text_draw_wrapped(draw, data->error_text, text_rec, draw->style->pin_label, true) + (padding * 2.0f);
+
+   DrawRectangleRec(rec, draw->style->node_bg);
+   DrawRectangleLinesEx(rec, 1.0f, draw->style->node_error);
+   (void)rn_text_draw_wrapped(draw, data->error_text, text_rec, draw->style->pin_label, false);
 } // >>>
 
 static void rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link) // <<<
@@ -833,6 +861,11 @@ static float rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param) //
 {
    float min_width = draw->style->param_value_width;
 
+   if (rn_param_is_display(param))
+   {
+      return param->display_width;
+   }
+
    if (param->type == RN_PARAM_SELECT)
    {
       // widest item plus padding on both sides and space for the arrow
@@ -878,6 +911,14 @@ static void rn_param_calc_layout(RN_DrawContext *draw, RN_Param *param, RN_NodeL
    layout->value_rec = (Rectangle){ node_layout->node_rec.x + node_layout->node_rec.width - offset - width,
                                     text_y - ((height - draw->style->font_size) * 0.5f),
                                     width, height };
+
+   if (rn_param_is_display(param))
+   {
+      // uses the complete width of the node
+      layout->value_rec.x       = node_layout->node_rec.x + offset;
+      layout->value_rec.width   = node_layout->node_rec.width - (offset * 2.0f);
+      layout->value_rec.height += (param->display_rows - 1) * row_h;
+   }
 } // >>>
 
 static RN_Id rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos) // <<<
@@ -887,7 +928,7 @@ static RN_Id rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id nod
 
    for (int i = 0; i < data->param_count; i++)
    {
-      if (data->params[i].node_id != node_id) continue;
+      if ((data->params[i].node_id != node_id) || rn_param_is_display(&data->params[i])) continue;
 
       RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, data->params[i].id);
       if (layout && CheckCollisionPointRec(pos, layout->value_rec))
@@ -967,10 +1008,67 @@ static Rectangle rn_param_calc_bar(RN_Param *param, Rectangle value_rec) // <<<
    return bar;
 } // >>>
 
+static bool rn_param_is_display(RN_Param *param) // <<<
+{
+   return (param->type == RN_PARAM_DISPLAY_IMAGE) || (param->type == RN_PARAM_DISPLAY_TEXT);
+} // >>>
+
+static void rn_param_free(RN_Param *param) // <<<
+{
+   free(param->value_text);
+   free(param->default_text);
+   if (param->image.data)       UnloadImage(param->image);
+   if (param->texture.id != 0)  UnloadTexture(param->texture);
+} // >>>
+
+static void rn_param_draw_display(RN_DrawContext *draw, RN_Param *param, Rectangle rec) // <<<
+{
+   DrawRectangleRec(rec, draw->style->world_bg);
+
+   if (param->image.data)
+   {
+      // there is a new image
+      if (param->texture.id != 0) UnloadTexture(param->texture);
+      param->texture = LoadTextureFromImage(param->image);
+      SetTextureFilter(param->texture, TEXTURE_FILTER_BILINEAR);
+      UnloadImage(param->image);
+      param->image = (Image){0};
+   }
+
+   Rectangle text_rec = { rec.x + RN_PARAM_PADDING, rec.y + (RN_PARAM_PADDING * 0.5f), rec.width - (RN_PARAM_PADDING * 2.0f), rec.height - RN_PARAM_PADDING };
+
+   if ((param->type == RN_PARAM_DISPLAY_IMAGE) && (param->texture.id != 0))
+   {
+      // as big as possible without changing the aspect ratio
+      float     width  = param->texture.width;
+      float     height = param->texture.height;
+      float     scale  = fminf(rec.width / width, rec.height / height);
+      Rectangle target = { rec.x + ((rec.width - (width * scale)) * 0.5f), rec.y + ((rec.height - (height * scale)) * 0.5f), width * scale, height * scale };
+      DrawTexturePro(param->texture, (Rectangle){0.0f, 0.0f, width, height}, target, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
+   }
+   else if ((param->type == RN_PARAM_DISPLAY_TEXT) && (param->value_text[0] != 0))
+   {
+      (void)rn_text_draw_wrapped(draw, param->value_text, text_rec, draw->style->pin_label, false);
+   }
+   else
+   {
+      // still empty
+      (void)rn_text_draw_wrapped(draw, param->name ? param->name : "", text_rec, Fade(draw->style->pin_label, 0.4f), false);
+   }
+
+   DrawRectangleLinesEx(rec, 1.0f, draw->style->node_border);
+} // >>>
+
 static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
 {
    RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, param->id);
    if (!layout) return;
+
+   if (rn_param_is_display(param))
+   {
+      rn_param_draw_display(draw, param, layout->value_rec);
+      return;
+   }
 
    const char *text  = NULL;
    Color       color = draw->style->param_value_bg;
@@ -993,6 +1091,9 @@ static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
       case RN_PARAM_TEXT:
          text = param->value_text;
          break;
+
+      default:
+         return;
    }
 
    Rectangle rec      = layout->value_rec;
@@ -2191,6 +2292,45 @@ static float rn_text_measure_range(RN_DrawContext *draw, const char *text, int s
    return width;
 } // >>>
 
+static float rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectangle rec, Color color, bool measure_only) // <<<
+{
+   // returns the height of the text, lines that don't fit into the height are not drawn
+   float line_h = draw->style->font_size * 1.25f;
+   float height = 0.0f;
+   int   start  = 0;
+
+   while ((text[start] != 0) && (height + draw->style->font_size <= rec.height))
+   {
+      float width = 0.0f;
+      int   end   = start;
+      int   space = -1; // last position where the line can be broken
+
+      while ((text[end] != 0) && (text[end] != '\n'))
+      {
+         int   next       = rn_text_next(text, end);
+         float char_width = rn_text_measure_range(draw, text, end, next);
+         if ((width + char_width > rec.width) && (end > start))
+         {
+            if (space > start) end = space;
+            break;
+         }
+         if (text[end] == ' ') space = end;
+         width += char_width;
+         end    = next;
+      }
+
+      if (!measure_only)
+      {
+         rn_text_draw_range(draw, text, start, end, (Vector2){rec.x, rec.y + height}, color);
+      }
+      height += line_h;
+
+      // the character at the end of the line is not needed anymore
+      start = ((text[end] == '\n') || (text[end] == ' ')) ? end + 1 : end;
+   }
+   return height;
+} // >>>
+
 static void rn_text_draw_range(RN_DrawContext *draw, const char *text, int start, int end, Vector2 pos, Color color) // <<<
 {
    char range[RN_TEXT_MAX];
@@ -2523,6 +2663,32 @@ bool rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *name, cons
    return true;
 } // >>>
 
+bool rn_type_add_display_image(RN_Pool *pool, RN_Id type_id, const char *name, float width, int row_count) // <<<
+{
+   RN_TypeItem *item = rn_type_new_param(pool, type_id, name, RN_PARAM_DISPLAY_IMAGE);
+   if (!item)
+   {
+      return false;
+   }
+
+   item->param.display_width = width;
+   item->param.display_rows  = row_count;
+   return true;
+} // >>>
+
+bool rn_type_add_display_text(RN_Pool *pool, RN_Id type_id, const char *name, float width, int row_count) // <<<
+{
+   RN_TypeItem *item = rn_type_new_param(pool, type_id, name, RN_PARAM_DISPLAY_TEXT);
+   if (!item)
+   {
+      return false;
+   }
+
+   item->param.display_width = width;
+   item->param.display_rows  = row_count;
+   return true;
+} // >>>
+
 bool rn_type_set_action(RN_Pool *pool, RN_Id type_id, RN_Action action, void *userdata) // <<<
 {
    RN_NodeType *type = rn_pool_get_type(pool, type_id);
@@ -2541,7 +2707,7 @@ void rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value) // <<<
    pool->free_value = free_value;
 } // >>>
 
-bool rn_graph_run(RN_GraphData *data, RN_Pool *pool) // <<<
+bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
 {
    data->error_node_id = RN_NO_ID;
    data->error_text[0] = 0;
@@ -2558,10 +2724,17 @@ bool rn_graph_run(RN_GraphData *data, RN_Pool *pool) // <<<
    bool   has_end   = false;
    bool   is_ok     = true;
 
+   bool only_selected = false;
+   for (int i = 0; view && (i < view->selection_count); i++)
+   {
+      RN_Node *n = rn_graph_get_node(data, view->selection[i]);
+      if (n && rn_run_is_end_node(&run, n)) only_selected = true;
+   }
+
    // go backwards from the end nodes to find all nodes they depend on
    for (int i = count - 1; i >= 0; i--)
    {
-      if (rn_run_is_end_node(&run, rn_graph_get_node(data, order[i])))
+      if (rn_run_is_end_node(&run, rn_graph_get_node(data, order[i])) && (!only_selected || rn_view_node_is_selected(view, order[i])))
       {
          is_needed[i] = true;
          has_end      = true;
@@ -2675,6 +2848,20 @@ const char * rn_run_get_text(RN_Run *run, const char *name) // <<<
    return text ? text : "";
 } // >>>
 
+bool rn_run_set_image(RN_Run *run, const char *name, Image image) // <<<
+{
+   RN_Id param_id = rn_run_get_param_id(run, name, RN_PARAM_DISPLAY_IMAGE);
+   rn_param_set_image(run->data, param_id, image); // also frees the image if there is no such param
+   return param_id != RN_NO_ID;
+} // >>>
+
+bool rn_run_set_text(RN_Run *run, const char *name, const char *text) // <<<
+{
+   RN_Id param_id = rn_run_get_param_id(run, name, RN_PARAM_DISPLAY_TEXT);
+   rn_param_set_text(run->data, param_id, text);
+   return param_id != RN_NO_ID;
+} // >>>
+
 void * rn_run_get_userdata(RN_Run *run) // <<<
 {
    return run->type->userdata;
@@ -2726,6 +2913,8 @@ RN_Id rn_graph_add_node_from_type(RN_GraphData *data, RN_Pool *pool, RN_Id type_
          case RN_PARAM_NUMBER: (void)rn_node_add_param_number(data, node_id, param->name, param->value_number, param->min, param->max, param->step); break;
          case RN_PARAM_SELECT: (void)rn_node_add_param_select(data, node_id, param->name, param->items, param->item_count, param->value_select); break;
          case RN_PARAM_TEXT:   (void)rn_node_add_param_text  (data, node_id, param->name, param->value_text); break;
+         case RN_PARAM_DISPLAY_IMAGE: (void)rn_node_add_display_image(data, node_id, param->name, param->display_width, param->display_rows); break;
+         case RN_PARAM_DISPLAY_TEXT:  (void)rn_node_add_display_text (data, node_id, param->name, param->display_width, param->display_rows); break;
       }
    }
 
@@ -2750,8 +2939,7 @@ void rn_graph_free(RN_GraphData *data) // <<<
    free(data->pins);
    for (int i = 0; i < data->param_count; i++)
    {
-      free(data->params[i].value_text);
-      free(data->params[i].default_text);
+      rn_param_free(&data->params[i]);
    }
    free(data->params);
    free(data->links);
@@ -2834,6 +3022,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_bg                  = RN_GRAY2;
             st->node_border              = RN_GRAY4;
             st->node_highlight           = RN_HONEY;
+            st->node_error               = RN_CHERRY;
             st->node_title_bg            = RN_ROYAL;
             st->node_title_fg            = RN_GRAY8;
             st->pin_label                = RN_GRAY8;
@@ -2875,6 +3064,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_bg                  = RN_GRAY3;
             st->node_border              = RN_BLACK;
             st->node_highlight           = RN_HONEY;
+            st->node_error               = RN_CHERRY;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY8;
             st->pin_label                = RN_GRAY8;
@@ -2916,6 +3106,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_bg                  = RN_GRAY8;
             st->node_border              = RN_BLACK;
             st->node_highlight           = RN_HONEY;
+            st->node_error               = RN_CHERRY;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY2;
             st->pin_label                = RN_GRAY2;
@@ -2957,6 +3148,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_bg                  = RN_GRAY8;
             st->node_border              = RN_BLACK;
             st->node_highlight           = RN_HONEY;
+            st->node_error               = RN_CHERRY;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY5;
             st->pin_label                = RN_GRAY2;
@@ -3123,6 +3315,34 @@ RN_Id rn_node_add_param_text(RN_GraphData *data, RN_Id node_id, const char *name
    return param->id;
 } // >>>
 
+RN_Id rn_node_add_display_image(RN_GraphData *data, RN_Id node_id, const char *name, float width, int row_count) // <<<
+{
+   RN_Param *param = rn_graph_new_param(data, node_id, name, RN_PARAM_DISPLAY_IMAGE);
+   if (!param)
+   {
+      return RN_NO_ID;
+   }
+
+   param->display_width = width;
+   param->display_rows  = (row_count > 0) ? row_count : 1;
+   return param->id;
+} // >>>
+
+RN_Id rn_node_add_display_text(RN_GraphData *data, RN_Id node_id, const char *name, float width, int row_count) // <<<
+{
+   RN_Param *param = rn_graph_new_param(data, node_id, name, RN_PARAM_DISPLAY_TEXT);
+   if (!param)
+   {
+      return RN_NO_ID;
+   }
+
+   param->value_text    = rn_text_copy("");
+   param->default_text  = rn_text_copy("");
+   param->display_width = width;
+   param->display_rows  = (row_count > 0) ? row_count : 1;
+   return param->id;
+} // >>>
+
 bool rn_param_get_bool(RN_GraphData *data, RN_Id param_id) // <<<
 {
    RN_Param *param = rn_graph_get_param(data, param_id);
@@ -3171,13 +3391,13 @@ void rn_param_set_select(RN_GraphData *data, RN_Id param_id, int value) // <<<
 const char * rn_param_get_text(RN_GraphData *data, RN_Id param_id) // <<<
 {
    RN_Param *param = rn_graph_get_param(data, param_id);
-   return (param && (param->type == RN_PARAM_TEXT)) ? param->value_text : NULL;
+   return (param && ((param->type == RN_PARAM_TEXT) || (param->type == RN_PARAM_DISPLAY_TEXT))) ? param->value_text : NULL;
 } // >>>
 
 void rn_param_set_text(RN_GraphData *data, RN_Id param_id, const char *value) // <<<
 {
    RN_Param *param = rn_graph_get_param(data, param_id);
-   if (!param || (param->type != RN_PARAM_TEXT))
+   if (!param || ((param->type != RN_PARAM_TEXT) && (param->type != RN_PARAM_DISPLAY_TEXT)))
    {
       return;
    }
@@ -3188,6 +3408,20 @@ void rn_param_set_text(RN_GraphData *data, RN_Id param_id, const char *value) //
       free(param->value_text);
       param->value_text = copy;
    }
+} // >>>
+
+void rn_param_set_image(RN_GraphData *data, RN_Id param_id, Image image) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   if (!param || (param->type != RN_PARAM_DISPLAY_IMAGE))
+   {
+      UnloadImage(image);
+      return;
+   }
+
+   // the texture is made when it is drawn
+   if (param->image.data) UnloadImage(param->image);
+   param->image = image;
 } // >>>
 
 void rn_param_reset(RN_GraphData *data, RN_Id param_id) // <<<
@@ -3255,8 +3489,7 @@ void rn_graph_remove_node(RN_GraphData *data, RN_Id node_id) // <<<
       }
       else
       {
-         free(data->params[i].value_text);
-         free(data->params[i].default_text);
+         rn_param_free(&data->params[i]);
       }
    }
    data->param_count = param_count;
@@ -3315,6 +3548,8 @@ void rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
          }
       }
    }
+
+   rn_node_draw_error(draw, data);
 } // >>>
 
 void rn_view_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
