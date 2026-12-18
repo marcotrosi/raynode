@@ -277,8 +277,13 @@ typedef struct
     Color node_highlight;
     Color node_title_bg;
     Color node_title_fg;
-    Color pin_in;
-    Color pin_out;
+    Color pin_label;
+    Color pin_any;
+    Color pin_image;
+    Color pin_audio;
+    Color pin_video;
+    Color pin_text;
+    Color pin_number;
     Color link_connected;
     Color link_connecting;
 

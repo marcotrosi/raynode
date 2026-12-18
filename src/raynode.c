@@ -51,7 +51,9 @@ static bool            rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN
 static RN_Id           rn_pin_get_link(RN_GraphData *data, RN_Id pin_id);
 static RN_Id           rn_pin_at_pos(RN_DrawContext *draw, RN_GraphData *data, Vector2 pos, float radius);
 static void            rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin *pin, RN_PinLayout *layout, int pin_idx);
-static void            rn_pin_draw(RN_DrawContext *draw, RN_Pin *p);
+static Color           rn_pin_get_color(RN_DrawContext *draw, RN_PinType type);
+static void            rn_pin_draw(RN_DrawContext *draw, RN_Node *n, RN_Pin *p);
+static void            rn_pin_draw_label(RN_DrawContext *draw, RN_Pin *p, RN_PinLayout *layout);
 
 static void            rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link);
 // >>>
@@ -426,10 +428,48 @@ static void rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin 
    layout->pin_id    = pin->id;
 } // >>>
 
-static void rn_pin_draw(RN_DrawContext *draw, RN_Pin *p) // <<<
+static Color rn_pin_get_color(RN_DrawContext *draw, RN_PinType type) // <<<
 {
-   RN_PinLayout * pin_layout = rn_view_get_pin_layout(draw->view, p->id);
-   DrawCircleV(rn_view_get_pin_pos(draw->view, pin_layout->pin_id), draw->style->pin_radius, (p->direction == RN_PIN_INPUT) ? draw->style->pin_in : draw->style->pin_out);
+   switch (type)
+   {
+      case RN_PIN_ANY:    return draw->style->pin_any;
+      case RN_PIN_IMAGE:  return draw->style->pin_image;
+      case RN_PIN_AUDIO:  return draw->style->pin_audio;
+      case RN_PIN_VIDEO:  return draw->style->pin_video;
+      case RN_PIN_TEXT:   return draw->style->pin_text;
+      case RN_PIN_NUMBER: return draw->style->pin_number;
+   }
+   return draw->style->pin_any;
+} // >>>
+
+static void rn_pin_draw(RN_DrawContext *draw, RN_Node *n, RN_Pin *p) // <<<
+{
+   RN_PinLayout *pin_layout = rn_view_get_pin_layout(draw->view, p->id);
+   if (!pin_layout) return;
+
+   DrawCircleV(pin_layout->world_pos, draw->style->pin_radius, rn_pin_get_color(draw, p->type));
+
+   if (!n->is_closed)
+   {
+      rn_pin_draw_label(draw, p, pin_layout);
+   }
+} // >>>
+
+static void rn_pin_draw_label(RN_DrawContext *draw, RN_Pin *p, RN_PinLayout *layout) // <<<
+{
+   if (!p->name) return;
+
+   float   offset   = draw->style->pin_radius * 2.0f; // distance from pin center
+   Vector2 text_pos = { layout->world_pos.x + offset, layout->world_pos.y - (draw->style->font_size * 0.5f) };
+
+   // inputs are left aligned, outputs right aligned
+   if (p->direction == RN_PIN_OUTPUT)
+   {
+      Vector2 text_size = MeasureTextEx(draw->style->font, p->name, draw->style->font_size, draw->style->font_spacing);
+      text_pos.x = layout->world_pos.x - offset - text_size.x;
+   }
+
+   rn_draw_text(draw, p->name, text_pos, draw->style->pin_label);
 } // >>>
 
 static void rn_view_select_node(RN_GraphView *view, RN_Id id, bool multi) // <<<
@@ -850,8 +890,13 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_highlight           = RN_HONEY;
             st->node_title_bg            = RN_ROYAL;
             st->node_title_fg            = RN_GRAY8;
-            st->pin_in                   = RN_AZURE;
-            st->pin_out                  = ORANGE;
+            st->pin_label                = RN_GRAY8;
+            st->pin_any                  = RN_GRAY7;
+            st->pin_image                = RN_HONEY;
+            st->pin_audio                = RN_EMERALD;
+            st->pin_video                = RN_VIOLET;
+            st->pin_text                 = RN_AZURE;
+            st->pin_number               = RN_PUMPKIN;
             st->link_connected           = RN_GRAY8;
             st->link_connecting          = RN_HONEY;
 
@@ -880,8 +925,13 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_highlight           = RN_HONEY;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY8;
-            st->pin_in                   = RN_AZURE;
-            st->pin_out                  = ORANGE;
+            st->pin_label                = RN_GRAY8;
+            st->pin_any                  = RN_GRAY7;
+            st->pin_image                = RN_HONEY;
+            st->pin_audio                = RN_EMERALD;
+            st->pin_video                = RN_VIOLET;
+            st->pin_text                 = RN_AZURE;
+            st->pin_number               = RN_PUMPKIN;
             st->link_connected           = RN_GRAY3;
             st->link_connecting          = RN_HONEY;
 
@@ -910,8 +960,13 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_highlight           = RN_HONEY;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY2;
-            st->pin_in                   = RN_AZURE;
-            st->pin_out                  = ORANGE;
+            st->pin_label                = RN_GRAY2;
+            st->pin_any                  = RN_GRAY7;
+            st->pin_image                = RN_HONEY;
+            st->pin_audio                = RN_EMERALD;
+            st->pin_video                = RN_VIOLET;
+            st->pin_text                 = RN_AZURE;
+            st->pin_number               = RN_PUMPKIN;
             st->link_connected           = RN_GRAY8;
             st->link_connecting          = RN_HONEY;
 
@@ -940,8 +995,13 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_highlight           = RN_HONEY;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY5;
-            st->pin_in                   = RN_AZURE;
-            st->pin_out                  = ORANGE;
+            st->pin_label                = RN_GRAY2;
+            st->pin_any                  = RN_GRAY7;
+            st->pin_image                = RN_HONEY;
+            st->pin_audio                = RN_EMERALD;
+            st->pin_video                = RN_VIOLET;
+            st->pin_text                 = RN_AZURE;
+            st->pin_number               = RN_PUMPKIN;
             st->link_connected           = RN_GRAY7;
             st->link_connecting          = RN_HONEY;
 
@@ -1100,12 +1160,17 @@ void rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    for (int i = 0; i < data->node_count; i++)
    {
-      rn_node_draw(draw, data, &data->nodes[i]);
-   }
+      RN_Node *n = &data->nodes[i];
+      rn_node_draw(draw, data, n);
 
-   for (int i = 0; i < data->pin_count; i++)
-   {
-      rn_pin_draw(draw, &data->pins[i]);
+      // draw pins together with their node, otherwise they shine through nodes on top
+      for (int j = 0; j < data->pin_count; j++)
+      {
+         if (data->pins[j].node_id == n->id)
+         {
+            rn_pin_draw(draw, n, &data->pins[j]);
+         }
+      }
    }
 } // >>>
 

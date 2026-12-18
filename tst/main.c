@@ -35,6 +35,14 @@ int main(void)
    (void)rn_node_add_pin(gd, text, "Text", RN_PIN_INPUT, RN_PIN_TEXT);
    (void)rn_node_add_pin(gd, text, "Any", RN_PIN_INPUT, RN_PIN_ANY);
 
+   RN_Id types = rn_graph_add_node(gd, "Types", "Pin Types"); rn_node_set_pos(gd, types, (Vector2){100, 300});
+   (void)rn_node_add_pin(gd, types, "Any",    RN_PIN_INPUT, RN_PIN_ANY);
+   (void)rn_node_add_pin(gd, types, "Image",  RN_PIN_INPUT, RN_PIN_IMAGE);
+   (void)rn_node_add_pin(gd, types, "Audio",  RN_PIN_INPUT, RN_PIN_AUDIO);
+   (void)rn_node_add_pin(gd, types, "Video",  RN_PIN_INPUT, RN_PIN_VIDEO);
+   (void)rn_node_add_pin(gd, types, "Text",   RN_PIN_INPUT, RN_PIN_TEXT);
+   (void)rn_node_add_pin(gd, types, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
+
    (void)rn_graph_add_link(gd, lout, bin);
    (void)rn_graph_add_link(gd, bout, sin);
    //--------------------------------------------------------------------------------------
