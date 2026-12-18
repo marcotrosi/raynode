@@ -249,6 +249,19 @@ typedef void (*RN_FreeValue)(void *value);
 
 typedef struct
 {
+   bool                 is_ok;        // the command was started and returned 0
+   bool                 is_cancelled; // by the user, because of an error in another node or because the node was removed
+   const unsigned char *output;       // stdout, there is always a 0 at the end so that it can be used as text
+   int                  size;         // without the 0
+   const char          *error;        // stderr
+} RN_CommandResult;
+
+typedef bool (*RN_CommandDone)(RN_Run *run, const RN_CommandResult *result, void *userdata); // returns false if it failed, see rn_run_error
+
+typedef struct RN_Job RN_Job; // command that is running or waiting
+
+typedef struct
+{
    RN_Id        id;
    char        *name;       // unique in the pool
    char        *label;      // user-visible
@@ -285,6 +298,11 @@ typedef struct
    int      link_count;
 
    RN_Id next_id;
+
+   // commands of the current run, the first one is running
+   RN_Job *jobs;
+   int     job_count;
+   double  run_start_time;
 
    // why the last run failed
    RN_Id error_node_id;
@@ -416,6 +434,7 @@ typedef struct
     Color node_border;
     Color node_highlight;
     Color node_error;
+    Color node_running;
     Color node_title_bg;
     Color node_title_fg;
     Color pin_label;
@@ -457,7 +476,7 @@ typedef struct
 // prototypes <<<
 extern RN_UIContext * rn_ui_new(void);
 extern void           rn_ui_free(RN_UIContext *ui);
-extern void           rn_ui_update(RN_DrawContext *draw, RN_GraphData *data); // Escape closes dropdowns and text fields, use SetExitKey(KEY_NULL) so that raylib doesn't quit
+extern void           rn_ui_update(RN_DrawContext *draw, RN_GraphData *data); // Escape closes dropdowns and text fields or cancels a run, use SetExitKey(KEY_NULL) so that raylib doesn't quit
 
 extern RN_GraphView * rn_view_new(void);
 extern void           rn_view_free(RN_GraphView *view);
@@ -491,7 +510,11 @@ extern void   rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value);
 
 // runs the end nodes (nodes with an action but without outputs) and everything they depend on
 // if there are selected end nodes in the view only those are used, view can be NULL
+// returns false if it failed or if the last run is not finished, commands continue in the background
 extern bool         rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view);
+extern bool         rn_graph_is_running(RN_GraphData *data);
+extern void         rn_graph_cancel_run(RN_GraphData *data);
+extern void         rn_graph_update_run(RN_GraphData *data); // called by rn_ui_update, only needed without GUI
 extern const char * rn_graph_get_error(RN_GraphData *data, RN_Id *node_id); // why the last run failed, node_id can be NULL
 
 // only for actions, the graph must not be changed while it is running
@@ -505,6 +528,12 @@ extern int          rn_run_get_select(RN_Run *run, const char *name);
 extern const char * rn_run_get_text(RN_Run *run, const char *name);
 extern bool         rn_run_set_image(RN_Run *run, const char *name, Image image);      // shows it in a display, the image is freed by raynode
 extern bool         rn_run_set_text(RN_Run *run, const char *name, const char *text);  // shows it in a display
+
+// starts a program in the background, only for end nodes, no shell is used so the arguments don't need quotes
+// done is always called exactly once, even if the command is cancelled or can't be started, so it can free the userdata
+// inputs are not available in done
+extern bool         rn_run_start_command(RN_Run *run, const char **args, int arg_count, RN_CommandDone done, void *userdata);
+
 extern void       * rn_run_get_userdata(RN_Run *run);
 extern RN_Id        rn_run_get_node_id(RN_Run *run);
 extern bool         rn_run_error(RN_Run *run, const char *text); // always returns false, so that an action can return it

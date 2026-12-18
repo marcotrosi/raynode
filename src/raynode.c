@@ -8,6 +8,15 @@
 #include <stdlib.h>
 #include <math.h>
 #include <ctype.h>
+
+#if !defined(_WIN32)
+#include <spawn.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <errno.h>
+#include <sys/wait.h>
+extern char **environ;
+#endif
 #include <string.h>
 
 // defines <<<
@@ -18,6 +27,7 @@
 #define RN_PARAM_PADDING    6.0f
 #define RN_PARAM_ARROW_SIZE 6.0f
 #define RN_ERROR_WIDTH      220.0f
+#define RN_RUNNING_DELAY    0.3 // seconds, short runs don't show a message
 #define RN_MENU_WIDTH       200.0f
 #define RN_MENU_PADDING     6.0f
 #define RN_MENU_ROWS        12 // more rows can be scrolled
@@ -51,6 +61,20 @@ struct RN_Run
 
    void        **values;       // every value only once, a node can also pass on its input
    int           value_count;
+};
+
+struct RN_Job
+{
+   RN_Id            node_id;
+   RN_Pool         *pool;
+   char           **args;       // ends with NULL
+   RN_CommandDone   done;
+   void            *userdata;
+
+   bool             is_started;
+   int              process_id;
+   FILE            *out;        // temporary files, deleted automatically
+   FILE            *err;
 };
 // >>>
 
@@ -115,6 +139,13 @@ static RN_TypeItem *   rn_type_new_item(RN_NodeType *type);
 static void            rn_type_free_item(RN_TypeItem *item);
 
 static bool            rn_run_node(RN_Run *run, RN_Id node_id);
+static RN_Job *        rn_graph_get_job(RN_GraphData *data, RN_Id node_id);
+static void            rn_graph_cancel_job(RN_GraphData *data, int job_idx);
+static bool            rn_graph_finish_job(RN_GraphData *data, int job_idx, RN_CommandResult result);
+static bool            rn_job_start(RN_Job *job);
+static bool            rn_job_is_finished(RN_Job *job, bool *is_ok);
+static void            rn_job_kill(RN_Job *job);
+static unsigned char * rn_job_read_file(FILE *file, int *size);
 static bool            rn_run_is_end_node(RN_Run *run, RN_Node *n);
 static RN_Id           rn_run_get_param_id(RN_Run *run, const char *name, RN_ParamType type);
 
@@ -139,7 +170,8 @@ static float           rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *da
 static void            rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
 static void            rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
 static void            rn_node_draw_title(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
-static void            rn_node_draw_error(RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_node_draw_messages(RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_node_draw_message(RN_DrawContext *draw, RN_Id node_id, const char *text, Color color);
 static void            rn_node_draw_body (RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
 static bool            rn_node_contains_pos(RN_Node *n, Vector2 pos);
 static RN_Id           rn_node_at_pos(RN_GraphData *data, Vector2 pos);
@@ -596,7 +628,12 @@ static void rn_node_draw_body(RN_DrawContext *draw, RN_GraphData *data, RN_Node 
       DrawRectangleRec(layout->coverup_rec, draw->style->node_bg);
    }
 
-   if (rn_view_node_is_selected(draw->view, n->id))
+   if (rn_graph_get_job(data, n->id))
+   {
+      border_color     = draw->style->node_running;
+      border_thickness = draw->style->node_highlight_thickness;
+   }
+   else if (rn_view_node_is_selected(draw->view, n->id))
    {
       border_color     = draw->style->node_highlight;
       border_thickness = draw->style->node_highlight_thickness;
@@ -609,20 +646,35 @@ static void rn_node_draw_body(RN_DrawContext *draw, RN_GraphData *data, RN_Node 
    DrawRectangleRoundedLinesEx(layout->node_rec, layout->node_roundness, layout->segments, border_thickness, border_color);
 } // >>>
 
-static void rn_node_draw_error(RN_DrawContext *draw, RN_GraphData *data) // <<<
+static void rn_node_draw_messages(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
-   RN_NodeLayout *layout = (data->error_node_id != RN_NO_ID) ? rn_view_get_node_layout(draw->view, data->error_node_id) : NULL;
-   if (!layout || !rn_graph_get_node(data, data->error_node_id)) return;
+   if (rn_graph_get_node(data, data->error_node_id))
+   {
+      rn_node_draw_message(draw, data->error_node_id, data->error_text, draw->style->node_error);
+   }
+
+   double seconds = GetTime() - data->run_start_time;
+   for (int i = 0; (i < data->job_count) && (seconds > RN_RUNNING_DELAY); i++)
+   {
+      const char *text = (i == 0) ? TextFormat("Running %d s, Esc to cancel", (int)seconds) : "Waiting";
+      rn_node_draw_message(draw, data->jobs[i].node_id, text, draw->style->node_running);
+   }
+} // >>>
+
+static void rn_node_draw_message(RN_DrawContext *draw, RN_Id node_id, const char *text, Color color) // <<<
+{
+   RN_NodeLayout *layout = rn_view_get_node_layout(draw->view, node_id);
+   if (!layout) return;
 
    // message below the node
    float     padding  = RN_PARAM_PADDING;
    Rectangle rec      = { layout->node_rec.x, layout->node_rec.y + layout->node_rec.height + padding, fmaxf(layout->node_rec.width, RN_ERROR_WIDTH), 0.0f };
    Rectangle text_rec = { rec.x + padding, rec.y + padding, rec.width - (padding * 2.0f), draw->style->font_size * 8.0f };
-   rec.height         = rn_text_draw_wrapped(draw, data->error_text, text_rec, draw->style->pin_label, true) + (padding * 2.0f);
+   rec.height         = rn_text_draw_wrapped(draw, text, text_rec, draw->style->pin_label, true) + (padding * 2.0f);
 
    DrawRectangleRec(rec, draw->style->node_bg);
-   DrawRectangleLinesEx(rec, 1.0f, draw->style->node_error);
-   (void)rn_text_draw_wrapped(draw, data->error_text, text_rec, draw->style->pin_label, false);
+   DrawRectangleLinesEx(rec, 1.0f, color);
+   (void)rn_text_draw_wrapped(draw, text, text_rec, draw->style->pin_label, false);
 } // >>>
 
 static void rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link) // <<<
@@ -2452,6 +2504,164 @@ static RN_Id rn_run_get_param_id(RN_Run *run, const char *name, RN_ParamType typ
    }
    return param_id;
 } // >>>
+
+static RN_Job * rn_graph_get_job(RN_GraphData *data, RN_Id node_id) // <<<
+{
+   for (int i = 0; i < data->job_count; i++)
+   {
+      if (data->jobs[i].node_id == node_id)
+      {
+         return &data->jobs[i];
+      }
+   }
+   return NULL;
+} // >>>
+
+static bool rn_graph_finish_job(RN_GraphData *data, int job_idx, RN_CommandResult result) // <<<
+{
+   // remove it from the list first, so that the node doesn't look busy anymore
+   RN_Job job = data->jobs[job_idx];
+   for (int i = job_idx; i + 1 < data->job_count; i++)
+   {
+      data->jobs[i] = data->jobs[i + 1];
+   }
+   data->job_count--;
+
+   int            out_size = 0;
+   int            err_size = 0;
+   unsigned char *output   = rn_job_read_file(job.out, &out_size);
+   unsigned char *error    = rn_job_read_file(job.err, &err_size);
+
+   result.output = output ? output : (const unsigned char *)"";
+   result.size   = out_size;
+   if (!result.error)
+   {
+      result.error = error ? (const char *)error : "";
+   }
+
+   RN_Run run  = {0};
+   run.data    = data;
+   run.pool    = job.pool;
+   run.node_id = job.node_id;
+   RN_Node *n  = rn_graph_get_node(data, job.node_id);
+   run.type    = n ? rn_pool_get_type(job.pool, rn_pool_get_type_id(job.pool, n->type)) : NULL;
+
+   bool is_ok = job.done ? job.done(&run, &result, job.userdata) : result.is_ok;
+   is_ok      = is_ok && result.is_ok && (data->error_text[0] == 0);
+   if (!is_ok)
+   {
+      rn_run_error(&run, "The command failed"); // only used if there is no error yet
+   }
+
+   free(output);
+   free(error);
+   if (job.out) fclose(job.out);
+   if (job.err) fclose(job.err);
+   for (int i = 0; job.args[i]; i++)
+   {
+      free(job.args[i]);
+   }
+   free(job.args);
+   return is_ok;
+} // >>>
+
+static void rn_graph_cancel_job(RN_GraphData *data, int job_idx) // <<<
+{
+   // cancelling is not an error, keep the one that was there before
+   RN_Id error_node_id = data->error_node_id;
+   char  error_text[RN_ERROR_MAX];
+   strcpy(error_text, data->error_text);
+
+   if (data->jobs[job_idx].is_started)
+   {
+      rn_job_kill(&data->jobs[job_idx]);
+   }
+   (void)rn_graph_finish_job(data, job_idx, (RN_CommandResult){ .is_cancelled = true });
+
+   data->error_node_id = error_node_id;
+   strcpy(data->error_text, error_text);
+} // >>>
+
+static unsigned char * rn_job_read_file(FILE *file, int *size) // <<<
+{
+   *size = 0;
+   if (!file) return NULL;
+
+   fseek(file, 0, SEEK_END);
+   long length = ftell(file);
+   rewind(file);
+
+   unsigned char *content = (length >= 0) ? malloc(length + 1) : NULL;
+   if (!content) return NULL;
+
+   *size          = (int)fread(content, 1, length, file);
+   content[*size] = 0;
+   return content;
+} // >>>
+
+#if defined(_WIN32)
+// TODO: CreateProcess, has to be in its own file because windows.h doesn't work together with raylib.h
+static bool rn_job_start(RN_Job *job) // <<<
+{
+   (void)job;
+   return false;
+} // >>>
+
+static bool rn_job_is_finished(RN_Job *job, bool *is_ok) // <<<
+{
+   (void)job;
+   *is_ok = false;
+   return true;
+} // >>>
+
+static void rn_job_kill(RN_Job *job) // <<<
+{
+   (void)job;
+} // >>>
+#else
+static bool rn_job_start(RN_Job *job) // <<<
+{
+   job->out = tmpfile();
+   job->err = tmpfile();
+   if (!job->out || !job->err)
+   {
+      return false;
+   }
+
+   // no stdin, some programs would wait for the user
+   posix_spawn_file_actions_t actions;
+   posix_spawn_file_actions_init(&actions);
+   posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+   posix_spawn_file_actions_adddup2(&actions, fileno(job->out), 1);
+   posix_spawn_file_actions_adddup2(&actions, fileno(job->err), 2);
+
+   pid_t pid       = 0;
+   job->is_started = (posix_spawnp(&pid, job->args[0], &actions, NULL, job->args, environ) == 0);
+   job->process_id = pid;
+
+   posix_spawn_file_actions_destroy(&actions);
+   return job->is_started;
+} // >>>
+
+static bool rn_job_is_finished(RN_Job *job, bool *is_ok) // <<<
+{
+   int   status = 0;
+   pid_t pid    = waitpid(job->process_id, &status, WNOHANG);
+
+   if ((pid == 0) || ((pid < 0) && (errno == EINTR)))
+   {
+      return false;
+   }
+   *is_ok = (pid == job->process_id) && WIFEXITED(status) && (WEXITSTATUS(status) == 0);
+   return true;
+} // >>>
+
+static void rn_job_kill(RN_Job *job) // <<<
+{
+   kill(job->process_id, SIGKILL);
+   while ((waitpid(job->process_id, NULL, 0) < 0) && (errno == EINTR));
+} // >>>
+#endif
 // >>>
 
 // public functions <<<
@@ -2709,8 +2919,14 @@ void rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value) // <<<
 
 bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
 {
-   data->error_node_id = RN_NO_ID;
-   data->error_text[0] = 0;
+   if (rn_graph_is_running(data))
+   {
+      return false;
+   }
+
+   data->error_node_id  = RN_NO_ID;
+   data->error_text[0]  = 0;
+   data->run_start_time = GetTime();
 
    RN_Run run     = {0};
    run.data       = data;
@@ -2775,7 +2991,97 @@ bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
    free(run.has_output);
    free(order);
    free(is_needed);
-   return is_ok;
+
+   if (!is_ok)
+   {
+      rn_graph_cancel_run(data); // nothing was started yet
+      return false;
+   }
+
+   rn_graph_update_run(data);
+   return data->error_text[0] == 0;
+} // >>>
+
+bool rn_graph_is_running(RN_GraphData *data) // <<<
+{
+   return data->job_count > 0;
+} // >>>
+
+void rn_graph_cancel_run(RN_GraphData *data) // <<<
+{
+   while (data->job_count > 0)
+   {
+      rn_graph_cancel_job(data, data->job_count - 1);
+   }
+} // >>>
+
+void rn_graph_update_run(RN_GraphData *data) // <<<
+{
+   // one command after the other
+   while (data->job_count > 0)
+   {
+      RN_Job           *job    = &data->jobs[0];
+      RN_CommandResult  result = {0};
+
+      if (!job->is_started)
+      {
+         if (rn_job_start(job))
+         {
+            return;
+         }
+         result.error = TextFormat("Can't start \"%s\", is it installed?", job->args[0]);
+      }
+      else if (!rn_job_is_finished(job, &result.is_ok))
+      {
+         return;
+      }
+
+      // TextFormat uses a few buffers again and again, so make a copy
+      char error[RN_ERROR_MAX];
+      if (result.error)
+      {
+         snprintf(error, sizeof(error), "%s", result.error);
+         result.error = error;
+      }
+
+      if (!rn_graph_finish_job(data, 0, result))
+      {
+         rn_graph_cancel_run(data);
+      }
+   }
+} // >>>
+
+bool rn_run_start_command(RN_Run *run, const char **args, int arg_count, RN_CommandDone done, void *userdata) // <<<
+{
+   RN_GraphData *data = run->data;
+   RN_Node      *n    = rn_graph_get_node(data, run->node_id);
+
+   // run->outputs is only there while the actions are called
+   if (!run->outputs || !n || (n->pin_out_count > 0) || !args || (arg_count <= 0))
+   {
+      // set the error first, done could set another one
+      rn_run_error(run, "Only actions of nodes without outputs can start a command");
+      if (done)
+      {
+         (void)done(run, &(RN_CommandResult){ .is_cancelled = true, .output = (const unsigned char *)"", .error = "" }, userdata);
+      }
+      return false;
+   }
+
+   data->jobs = realloc(data->jobs, sizeof(RN_Job) * (data->job_count + 1));
+
+   RN_Job *job = &data->jobs[data->job_count++];
+   memset(job, 0, sizeof(*job));
+   job->node_id  = run->node_id;
+   job->pool     = run->pool;
+   job->done     = done;
+   job->userdata = userdata;
+   job->args     = calloc(arg_count + 1, sizeof(char *));
+   for (int i = 0; i < arg_count; i++)
+   {
+      job->args[i] = rn_text_copy(args[i]);
+   }
+   return true;
 } // >>>
 
 const char * rn_graph_get_error(RN_GraphData *data, RN_Id *node_id) // <<<
@@ -2789,6 +3095,12 @@ const char * rn_graph_get_error(RN_GraphData *data, RN_Id *node_id) // <<<
 
 void * rn_run_get_input(RN_Run *run, const char *name) // <<<
 {
+   if (!run->outputs)
+   {
+      rn_run_error(run, "Inputs are not available after a command");
+      return NULL;
+   }
+
    RN_Id pin_id = rn_node_get_pin_id(run->data, run->node_id, name, RN_PIN_INPUT);
    if (pin_id == RN_NO_ID)
    {
@@ -2802,6 +3114,12 @@ void * rn_run_get_input(RN_Run *run, const char *name) // <<<
 
 bool rn_run_set_output(RN_Run *run, const char *name, void *value) // <<<
 {
+   if (!run->outputs)
+   {
+      if (value && run->pool->free_value) run->pool->free_value(value);
+      return rn_run_error(run, "Outputs can't be set after a command");
+   }
+
    // remember the value first, so that it is also freed if something is wrong
    bool is_known = (value == NULL);
    for (int i = 0; i < run->value_count; i++)
@@ -2935,6 +3253,8 @@ RN_GraphData * rn_graph_new(void) // <<<
 
 void rn_graph_free(RN_GraphData *data) // <<<
 {
+   rn_graph_cancel_run(data);
+   free(data->jobs);
    free(data->nodes);
    free(data->pins);
    for (int i = 0; i < data->param_count; i++)
@@ -3023,6 +3343,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_border              = RN_GRAY4;
             st->node_highlight           = RN_HONEY;
             st->node_error               = RN_CHERRY;
+            st->node_running             = RN_AZURE;
             st->node_title_bg            = RN_ROYAL;
             st->node_title_fg            = RN_GRAY8;
             st->pin_label                = RN_GRAY8;
@@ -3065,6 +3386,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_border              = RN_BLACK;
             st->node_highlight           = RN_HONEY;
             st->node_error               = RN_CHERRY;
+            st->node_running             = RN_AZURE;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY8;
             st->pin_label                = RN_GRAY8;
@@ -3107,6 +3429,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_border              = RN_BLACK;
             st->node_highlight           = RN_HONEY;
             st->node_error               = RN_CHERRY;
+            st->node_running             = RN_AZURE;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY2;
             st->pin_label                = RN_GRAY2;
@@ -3149,6 +3472,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_border              = RN_BLACK;
             st->node_highlight           = RN_HONEY;
             st->node_error               = RN_CHERRY;
+            st->node_running             = RN_AZURE;
             st->node_title_bg            = MAROON;
             st->node_title_fg            = RN_GRAY5;
             st->pin_label                = RN_GRAY2;
@@ -3456,6 +3780,12 @@ void rn_graph_remove_node(RN_GraphData *data, RN_Id node_id) // <<<
       return;
    }
 
+   // commands of this node, the others continue
+   for (int i = data->job_count - 1; i >= 0; i--)
+   {
+      if (data->jobs[i].node_id == node_id) rn_graph_cancel_job(data, i);
+   }
+
    // remove links first, we need the pins to find them
    for (int i = data->link_count - 1; i >= 0; i--)
    {
@@ -3549,7 +3879,7 @@ void rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
       }
    }
 
-   rn_node_draw_error(draw, data);
+   rn_node_draw_messages(draw, data);
 } // >>>
 
 void rn_view_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
@@ -3775,6 +4105,13 @@ void rn_view_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 void rn_ui_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
+    // in the other states Escape closes something
+    if ((draw->ui->state == RN_UI_IDLE) && IsKeyPressed(KEY_ESCAPE))
+    {
+       rn_graph_cancel_run(data);
+    }
+    rn_graph_update_run(data);
+
     switch (draw->ui->state)
     {
        case RN_UI_IDLE:    rn_ui_update_idle  (draw, data); break;

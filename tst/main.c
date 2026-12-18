@@ -4,10 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <spawn.h>
-#include <sys/wait.h>
-
-extern char **environ;
 
 // An ImageMagick command is passed from node to node <<<
 // a list of arguments and not one string, so file names can contain spaces
@@ -46,11 +42,10 @@ static void command_free(void *value)
 
 static void command_print(const Command *command)
 {
-   printf("magick");
    for (int i = 0; i < command->count; i++)
    {
       // quotes, so that it can be copied into a shell
-      printf(" '");
+      printf((i > 0) ? " '" : "'");
       for (const char *c = command->args[i]; *c != 0; c++)
       {
          if (*c == '\'') printf("'\\''");
@@ -62,72 +57,23 @@ static void command_print(const Command *command)
    fflush(stdout);
 }
 
-// reads a temporary file, always ends with a 0 so that it can be used as text
-static unsigned char * read_all(FILE *file, int *size)
+// starts the command in the background, done gets the result
+static bool command_start(RN_Run *run, Command *command, RN_CommandDone done, void *userdata)
 {
-   fseek(file, 0, SEEK_END);
-   *size = (int)ftell(file);
-   rewind(file);
-
-   unsigned char *content = malloc(*size + 1);
-   *size = (int)fread(content, 1, *size, file);
-   content[*size] = 0;
-   return content;
+   bool ok = rn_run_start_command(run, (const char **)command->args, command->count, done, userdata);
+   command_free(command);
+   return ok;
 }
 
-// executes the command and returns what it has written to stdout, NULL if it failed
-static unsigned char * command_execute(RN_Run *run, const Command *command, int *size)
+static bool command_error(RN_Run *run, const RN_CommandResult *result)
 {
-   FILE *out = tmpfile(); // both are deleted automatically
-   FILE *err = tmpfile();
-   if (!out || !err)
-   {
-      if (out) fclose(out);
-      if (err) fclose(err);
-      rn_run_error(run, "Can't create a temporary file");
-      return NULL;
-   }
-
-   char **argv = calloc(command->count + 2, sizeof(char *));
-   argv[0] = "magick";
-   memcpy(argv + 1, command->args, sizeof(char *) * command->count);
-
-   // no shell is involved, so file names can't be misunderstood as commands
-   posix_spawn_file_actions_t actions;
-   posix_spawn_file_actions_init(&actions);
-   posix_spawn_file_actions_adddup2(&actions, fileno(out), 1);
-   posix_spawn_file_actions_adddup2(&actions, fileno(err), 2);
-
-   pid_t pid     = 0;
-   int   status  = 0;
-   bool  started = (posix_spawnp(&pid, "magick", &actions, NULL, argv, environ) == 0) && (waitpid(pid, &status, 0) == pid);
-   posix_spawn_file_actions_destroy(&actions);
-   free(argv);
-
-   unsigned char *result = NULL;
-   if (!started)
-   {
-      rn_run_error(run, "Can't start magick, is ImageMagick installed?");
-   }
-   else if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0))
-   {
-      // first line without the position in the source code of ImageMagick
-      int   length = 0;
-      char *text   = (char *)read_all(err, &length);
-      char *end    = strstr(text, " @ ");
-      if (end) *end = 0;
-      text[strcspn(text, "\n")] = 0;
-      rn_run_error(run, text[0] ? text : "ImageMagick failed");
-      free(text);
-   }
-   else
-   {
-      result = read_all(out, size);
-   }
-
-   fclose(out);
-   fclose(err);
-   return result;
+   // first line without the position in the source code of ImageMagick
+   char text[256];
+   snprintf(text, sizeof(text), "%s", result->error);
+   char *end = strstr(text, " @ ");
+   if (end) *end = 0;
+   text[strcspn(text, "\n")] = 0;
+   return rn_run_error(run, text[0] ? text : "ImageMagick failed");
 }
 // >>>
 
@@ -140,6 +86,7 @@ static bool load_action(RN_Run *run)
    if (file[0] == 0) return rn_run_error(run, "File is empty");
 
    Command *result = command_copy(NULL);
+   command_add(result, "magick");
    command_add(result, file);
    return rn_run_set_output(run, "Image", result);
 }
@@ -159,6 +106,25 @@ static bool blur_action(RN_Run *run)
    return rn_run_set_output(run, "Image", result);
 }
 
+static bool save_done(RN_Run *run, const RN_CommandResult *result, void *userdata)
+{
+   char       *file = userdata;
+   const char *part = TextFormat("%s.part", file);
+   bool        ok   = result->is_ok;
+
+   if (!ok)
+   {
+      remove(part);
+      command_error(run, result);
+   }
+   else if (rename(part, file) != 0)
+   {
+      ok = rn_run_error(run, "Can't write the file");
+   }
+   free(file);
+   return ok;
+}
+
 static bool save_action(RN_Run *run)
 {
    Command    *image = rn_run_get_input(run, "Image");
@@ -166,12 +132,21 @@ static bool save_action(RN_Run *run)
    if (!image)       return rn_run_error(run, "Image is not connected");
    if (file[0] == 0) return rn_run_error(run, "File is empty");
 
-   // end of the line, print the command but don't execute it
-   Command *result = command_copy(image);
-   command_add(result, TextFormat("%s:%s", formats[rn_run_get_select(run, "Format")], file));
-   command_print(result);
-   command_free(result);
-   return true;
+   // the file gets its real name when it is complete, so a cancelled run doesn't leave a broken file
+   Command *command = command_copy(image);
+   command_add(command, TextFormat("%s:%s.part", formats[rn_run_get_select(run, "Format")], file));
+   command_print(command);
+   return command_start(run, command, save_done, strdup(file));
+}
+
+static bool view_done(RN_Run *run, const RN_CommandResult *result, void *userdata)
+{
+   (void)userdata;
+   if (!result->is_ok) return command_error(run, result);
+
+   Image preview = LoadImageFromMemory(".png", result->output, result->size);
+   if (!preview.data) return rn_run_error(run, "Can't read the result of ImageMagick");
+   return rn_run_set_image(run, "Preview", preview);
 }
 
 static bool view_action(RN_Run *run)
@@ -188,16 +163,14 @@ static bool view_action(RN_Run *run)
    command_add(command, "-depth");
    command_add(command, "8");
    command_add(command, "PNG:-");
+   return command_start(run, command, view_done, NULL);
+}
 
-   int            size   = 0;
-   unsigned char *result = command_execute(run, command, &size);
-   command_free(command);
-   if (!result) return false;
-
-   Image preview = LoadImageFromMemory(".png", result, size);
-   free(result);
-   if (!preview.data) return rn_run_error(run, "Can't read the result of ImageMagick");
-   return rn_run_set_image(run, "Preview", preview);
+static bool info_done(RN_Run *run, const RN_CommandResult *result, void *userdata)
+{
+   (void)userdata;
+   if (!result->is_ok) return command_error(run, result);
+   return rn_run_set_text(run, "Info", (const char *)result->output);
 }
 
 static bool info_action(RN_Run *run)
@@ -209,15 +182,7 @@ static bool info_action(RN_Run *run)
    command_add(command, "-format");
    command_add(command, "Size: %w x %h\\nFormat: %m\\nColors: %[colorspace], %z bit\\nUnique colors: %k\\n");
    command_add(command, "info:-");
-
-   int            size   = 0;
-   unsigned char *result = command_execute(run, command, &size);
-   command_free(command);
-   if (!result) return false;
-
-   bool ok = rn_run_set_text(run, "Info", (const char *)result);
-   free(result);
-   return ok;
+   return command_start(run, command, info_done, NULL);
 }
 // >>>
 
@@ -244,7 +209,7 @@ static void add_types(RN_Pool *pool)
 
    RN_Id save = rn_pool_add_type(pool, "Save", "Save Image", "Input/Output");
    rn_type_add_pin         (pool, save, "Image", RN_PIN_INPUT,  RN_PIN_IMAGE);
-   rn_type_add_param_text  (pool, save, "File", "output.png");
+   rn_type_add_param_text  (pool, save, "File", "out/output.png");
    rn_type_add_param_select(pool, save, "Format", formats, 4, 0);
    rn_type_set_action      (pool, save, save_action, NULL);
 
@@ -300,7 +265,7 @@ int main(void)
    SetConfigFlags(FLAG_WINDOW_HIGHDPI);
    InitWindow(screenWidth, screenHeight, "RAYNODE DEMO");
    SetTargetFPS(30);
-   SetExitKey(KEY_NULL); // Escape closes dropdowns and text fields, not the window
+   SetExitKey(KEY_NULL); // Escape closes dropdowns and text fields or cancels a run, not the window
 
    // RayNode Setup
    //--------------------------------------------------------------------------------------
@@ -342,7 +307,7 @@ int main(void)
       // Shift+Enter runs the selected end nodes or all of them, after the update so that a text field is confirmed first
       bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
       bool enter = IsKeyPressed(KEY_ENTER)   || IsKeyPressed(KEY_KP_ENTER);
-      if (shift && enter && !menu_open && !rn_graph_run(gd, pool, gv))
+      if (shift && enter && !menu_open && !rn_graph_is_running(gd) && !rn_graph_run(gd, pool, gv))
       {
          printf("Error in %s\n", rn_graph_get_error(gd, NULL));
          fflush(stdout);
