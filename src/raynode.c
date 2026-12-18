@@ -77,6 +77,12 @@ static void            rn_text_draw_range(RN_DrawContext *draw, const char *text
 
 static Rectangle       rn_ui_get_select_rec(RN_DrawContext *draw);
 
+static RN_NodeType *   rn_pool_get_type(RN_Pool *pool, RN_Id type_id);
+static bool            rn_pool_has_pin_type(RN_Pool *pool, RN_PinType type);
+static RN_TypeItem *   rn_type_new_param(RN_Pool *pool, RN_Id type_id, const char *name, RN_ParamType type);
+static RN_TypeItem *   rn_type_new_item(RN_NodeType *type);
+static void            rn_type_free_item(RN_TypeItem *item);
+
 static RN_Node *       rn_graph_get_node(RN_GraphData *data, RN_Id node_id);
 static int             rn_graph_get_node_index(RN_GraphData *data, RN_Id node_id);
 static RN_Pin  *       rn_graph_get_pin (RN_GraphData *data, RN_Id pin_id );
@@ -663,6 +669,12 @@ static Color rn_pin_get_color(RN_DrawContext *draw, RN_PinType type) // <<<
       case RN_PIN_VIDEO:  return draw->style->pin_video;
       case RN_PIN_TEXT:   return draw->style->pin_text;
       case RN_PIN_NUMBER: return draw->style->pin_number;
+      default:            break;
+   }
+
+   if (draw->pool && (type >= RN_PIN_CUSTOM) && rn_pool_has_pin_type(draw->pool, type))
+   {
+      return draw->pool->pin_types[type - RN_PIN_CUSTOM].color;
    }
    return draw->style->pin_any;
 } // >>>
@@ -1845,9 +1857,310 @@ static void rn_text_draw_range(RN_DrawContext *draw, const char *text, int start
    range[size] = 0;
    rn_draw_text(draw, range, pos, color);
 } // >>>
+
+static RN_NodeType * rn_pool_get_type(RN_Pool *pool, RN_Id type_id) // <<<
+{
+   for (int i = 0; i < pool->type_count; i++)
+   {
+      if (pool->types[i].id == type_id)
+      {
+         return &pool->types[i];
+      }
+   }
+   return NULL;
+} // >>>
+
+static bool rn_pool_has_pin_type(RN_Pool *pool, RN_PinType type) // <<<
+{
+   return ((int)type >= RN_PIN_ANY) && ((int)type < RN_PIN_CUSTOM + pool->pin_type_count);
+} // >>>
+
+static RN_TypeItem * rn_type_new_item(RN_NodeType *type) // <<<
+{
+   type->items = realloc(type->items, sizeof(RN_TypeItem) * (type->item_count + 1));
+
+   RN_TypeItem *item = &type->items[type->item_count++];
+   memset(item, 0, sizeof(*item));
+   return item;
+} // >>>
+
+static RN_TypeItem * rn_type_new_param(RN_Pool *pool, RN_Id type_id, const char *name, RN_ParamType param_type) // <<<
+{
+   RN_NodeType *type = rn_pool_get_type(pool, type_id);
+   if (!type || !name)
+   {
+      return NULL;
+   }
+
+   for (int i = 0; i < type->item_count; i++)
+   {
+      if (type->items[i].is_param && (strcmp(type->items[i].param.name, name) == 0))
+      {
+         return NULL;
+      }
+   }
+
+   RN_TypeItem *item = rn_type_new_item(type);
+   item->is_param    = true;
+   item->param.name  = rn_text_copy(name);
+   item->param.type  = param_type;
+   return item;
+} // >>>
+
+static void rn_type_free_item(RN_TypeItem *item) // <<<
+{
+   // the names are const in nodes because they belong to someone else, here they belong to the type
+   free((char *)item->pin.name);
+   free((char *)item->param.name);
+   free(item->param.value_text);
+   for (int i = 0; i < item->param.item_count; i++)
+   {
+      free((char *)item->param.items[i]);
+   }
+   free(item->param.items);
+} // >>>
 // >>>
 
 // public functions <<<
+RN_Pool * rn_pool_new(void) // <<<
+{
+   RN_Pool *pool = malloc(sizeof *pool);
+   if (!pool)
+   {
+      return NULL;
+   }
+   memset(pool, 0, sizeof *pool);
+   return pool;
+} // >>>
+
+void rn_pool_free(RN_Pool *pool) // <<<
+{
+   if (!pool)
+   {
+      return;
+   }
+
+   for (int i = 0; i < pool->type_count; i++)
+   {
+      RN_NodeType *type = &pool->types[i];
+      for (int j = 0; j < type->item_count; j++)
+      {
+         rn_type_free_item(&type->items[j]);
+      }
+      free(type->items);
+      free(type->name);
+      free(type->label);
+   }
+   for (int i = 0; i < pool->pin_type_count; i++)
+   {
+      free(pool->pin_types[i].name);
+   }
+   free(pool->types);
+   free(pool->pin_types);
+   free(pool);
+} // >>>
+
+RN_PinType rn_pool_add_pin_type(RN_Pool *pool, const char *name, Color color) // <<<
+{
+   if (!name)
+   {
+      return RN_PIN_UNKNOWN;
+   }
+
+   RN_PinType type = rn_pool_get_pin_type(pool, name);
+   if (type != RN_PIN_UNKNOWN)
+   {
+      return type;
+   }
+
+   pool->pin_types = realloc(pool->pin_types, sizeof(RN_CustomPinType) * (pool->pin_type_count + 1));
+   pool->pin_types[pool->pin_type_count] = (RN_CustomPinType){ rn_text_copy(name), color };
+   return RN_PIN_CUSTOM + pool->pin_type_count++;
+} // >>>
+
+RN_PinType rn_pool_get_pin_type(RN_Pool *pool, const char *name) // <<<
+{
+   static const char *names[RN_PIN_CUSTOM] =
+   {
+      [RN_PIN_ANY]    = "any",
+      [RN_PIN_IMAGE]  = "image",
+      [RN_PIN_AUDIO]  = "audio",
+      [RN_PIN_VIDEO]  = "video",
+      [RN_PIN_TEXT]   = "text",
+      [RN_PIN_NUMBER] = "number"
+   };
+
+   if (!name)
+   {
+      return RN_PIN_UNKNOWN;
+   }
+
+   for (int i = 0; i < RN_PIN_CUSTOM; i++)
+   {
+      if (strcmp(names[i], name) == 0) return i;
+   }
+   for (int i = 0; i < pool->pin_type_count; i++)
+   {
+      if (strcmp(pool->pin_types[i].name, name) == 0) return RN_PIN_CUSTOM + i;
+   }
+   return RN_PIN_UNKNOWN;
+} // >>>
+
+RN_Id rn_pool_add_type(RN_Pool *pool, const char *name, const char *label) // <<<
+{
+   if (!name || (rn_pool_get_type_id(pool, name) != RN_NO_ID))
+   {
+      return RN_NO_ID;
+   }
+
+   pool->types = realloc(pool->types, sizeof(RN_NodeType) * (pool->type_count + 1));
+
+   RN_NodeType *type = &pool->types[pool->type_count++];
+
+   memset(type, 0, sizeof(*type));
+   type->id    = pool->type_count; // types are never removed
+   type->name  = rn_text_copy(name);
+   type->label = rn_text_copy(label ? label : name);
+
+   return type->id;
+} // >>>
+
+RN_Id rn_pool_get_type_id(RN_Pool *pool, const char *name) // <<<
+{
+   if (!name)
+   {
+      return RN_NO_ID;
+   }
+
+   for (int i = 0; i < pool->type_count; i++)
+   {
+      if (strcmp(pool->types[i].name, name) == 0)
+      {
+         return pool->types[i].id;
+      }
+   }
+   return RN_NO_ID;
+} // >>>
+
+bool rn_type_add_pin(RN_Pool *pool, RN_Id type_id, const char *name, RN_PinDirection dir, RN_PinType pin_type) // <<<
+{
+   RN_NodeType *type = rn_pool_get_type(pool, type_id);
+   if (!type || !name || !rn_pool_has_pin_type(pool, pin_type))
+   {
+      return false;
+   }
+
+   for (int i = 0; i < type->item_count; i++)
+   {
+      RN_TypeItem *item = &type->items[i];
+      if (!item->is_param && (item->pin.direction == dir) && (strcmp(item->pin.name, name) == 0))
+      {
+         return false;
+      }
+   }
+
+   RN_TypeItem *item   = rn_type_new_item(type);
+   item->pin.name      = rn_text_copy(name);
+   item->pin.direction = dir;
+   item->pin.type      = pin_type;
+   return true;
+} // >>>
+
+bool rn_type_add_param_bool(RN_Pool *pool, RN_Id type_id, const char *name, bool value) // <<<
+{
+   RN_TypeItem *item = rn_type_new_param(pool, type_id, name, RN_PARAM_BOOL);
+   if (!item)
+   {
+      return false;
+   }
+
+   item->param.value_bool = value;
+   return true;
+} // >>>
+
+bool rn_type_add_param_number(RN_Pool *pool, RN_Id type_id, const char *name, float value, float min, float max, float step) // <<<
+{
+   RN_TypeItem *item = rn_type_new_param(pool, type_id, name, RN_PARAM_NUMBER);
+   if (!item)
+   {
+      return false;
+   }
+
+   item->param.value_number = value;
+   item->param.min          = min;
+   item->param.max          = max;
+   item->param.step         = step;
+   return true;
+} // >>>
+
+bool rn_type_add_param_select(RN_Pool *pool, RN_Id type_id, const char *name, const char **items, int item_count, int value) // <<<
+{
+   if (!items || (item_count <= 0))
+   {
+      return false;
+   }
+
+   RN_TypeItem *item = rn_type_new_param(pool, type_id, name, RN_PARAM_SELECT);
+   if (!item)
+   {
+      return false;
+   }
+
+   item->param.value_select = value;
+   item->param.items        = malloc(sizeof(char *) * item_count);
+   item->param.item_count   = item_count;
+   for (int i = 0; i < item_count; i++)
+   {
+      item->param.items[i] = rn_text_copy(items[i]);
+   }
+   return true;
+} // >>>
+
+bool rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *name, const char *value) // <<<
+{
+   RN_TypeItem *item = rn_type_new_param(pool, type_id, name, RN_PARAM_TEXT);
+   if (!item)
+   {
+      return false;
+   }
+
+   item->param.value_text = rn_text_copy(value);
+   return true;
+} // >>>
+
+RN_Id rn_graph_add_node_from_type(RN_GraphData *data, RN_Pool *pool, RN_Id type_id) // <<<
+{
+   RN_NodeType *type = rn_pool_get_type(pool, type_id);
+   if (!type)
+   {
+      return RN_NO_ID;
+   }
+
+   RN_Id node_id = rn_graph_add_node(data, type->name, type->label);
+
+   for (int i = 0; i < type->item_count; i++)
+   {
+      RN_TypeItem *item  = &type->items[i];
+      RN_Param    *param = &item->param;
+
+      if (!item->is_param)
+      {
+         (void)rn_node_add_pin(data, node_id, item->pin.name, item->pin.direction, item->pin.type);
+         continue;
+      }
+
+      switch (param->type)
+      {
+         case RN_PARAM_BOOL:   (void)rn_node_add_param_bool  (data, node_id, param->name, param->value_bool); break;
+         case RN_PARAM_NUMBER: (void)rn_node_add_param_number(data, node_id, param->name, param->value_number, param->min, param->max, param->step); break;
+         case RN_PARAM_SELECT: (void)rn_node_add_param_select(data, node_id, param->name, param->items, param->item_count, param->value_select); break;
+         case RN_PARAM_TEXT:   (void)rn_node_add_param_text  (data, node_id, param->name, param->value_text); break;
+      }
+   }
+
+   return node_id;
+} // >>>
+
 RN_GraphData * rn_graph_new(void) // <<<
 {
    RN_GraphData *data = malloc(sizeof *data);
@@ -2476,6 +2789,32 @@ void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
       DrawLineBezier(start, end, draw->style->link_thickness, draw->style->link_connecting);
    }
+} // >>>
+
+RN_Id rn_node_get_pin_id(RN_GraphData *data, RN_Id node_id, const char *name, RN_PinDirection dir) // <<<
+{
+   for (int i = 0; i < data->pin_count; i++)
+   {
+      RN_Pin *p = &data->pins[i];
+      if ((p->node_id == node_id) && (p->direction == dir) && p->name && name && (strcmp(p->name, name) == 0))
+      {
+         return p->id;
+      }
+   }
+   return RN_NO_ID;
+} // >>>
+
+RN_Id rn_node_get_param_id(RN_GraphData *data, RN_Id node_id, const char *name) // <<<
+{
+   for (int i = 0; i < data->param_count; i++)
+   {
+      RN_Param *param = &data->params[i];
+      if ((param->node_id == node_id) && param->name && name && (strcmp(param->name, name) == 0))
+      {
+         return param->id;
+      }
+   }
+   return RN_NO_ID;
 } // >>>
 
 void rn_node_set_pos(RN_GraphData *data, RN_Id node_id, Vector2 pos) // <<<

@@ -104,12 +104,14 @@ typedef enum
 
 typedef enum
 {
+   RN_PIN_UNKNOWN = -1,
    RN_PIN_ANY,     // for generic pipelines
    RN_PIN_IMAGE,
    RN_PIN_AUDIO,
    RN_PIN_VIDEO,
    RN_PIN_TEXT,
-   RN_PIN_NUMBER
+   RN_PIN_NUMBER,
+   RN_PIN_CUSTOM   // first type added with rn_pool_add_pin_type
 } RN_PinType;
 
 typedef enum
@@ -213,6 +215,42 @@ typedef struct
    RN_Id from_pin;  // output pin
    RN_Id to_pin;    // input pin
 } RN_Link;
+
+/*
+   • RN_Pool     → all node types and pin types that are available, can be used for many graphs
+   • RN_NodeType → description of a node, a template for its pins and params
+*/
+
+typedef struct
+{
+   char  *name;
+   Color  color;
+} RN_CustomPinType;
+
+typedef struct
+{
+   bool     is_param;
+   RN_Pin   pin;      // only name, direction and type are used
+   RN_Param param;    // only name, type and the default values are used
+} RN_TypeItem;
+
+typedef struct
+{
+   RN_Id        id;
+   char        *name;       // unique in the pool
+   char        *label;      // user-visible
+   RN_TypeItem *items;      // pins and params in the order they are shown
+   int          item_count;
+} RN_NodeType;
+
+typedef struct
+{
+   RN_NodeType      *types;
+   int               type_count;
+
+   RN_CustomPinType *pin_types;
+   int               pin_type_count;
+} RN_Pool;
 
 typedef struct
 {
@@ -367,6 +405,7 @@ typedef struct
     RN_Style     *style;
     RN_GraphView *view;
     RN_UIContext *ui;
+    RN_Pool      *pool; // colors of custom pin types, can be NULL
 } RN_DrawContext;
 
 /* typedef struct */
@@ -392,6 +431,22 @@ extern void           rn_graph_free(RN_GraphData *data);
 extern RN_Style     * rn_style_new(RN_Theme theme);
 extern void           rn_style_free(RN_Style *style);
 
+// all strings are copied, the pool has to stay valid as long as there are nodes made from it
+extern RN_Pool      * rn_pool_new(void);
+extern void           rn_pool_free(RN_Pool *pool);
+extern RN_PinType     rn_pool_add_pin_type(RN_Pool *pool, const char *name, Color color); // returns the existing type if the name is already used
+extern RN_PinType     rn_pool_get_pin_type(RN_Pool *pool, const char *name);              // also finds "any", "image", "audio", "video", "text", "number"
+extern RN_Id          rn_pool_add_type(RN_Pool *pool, const char *name, const char *label); // RN_NO_ID if the name is already used
+extern RN_Id          rn_pool_get_type_id(RN_Pool *pool, const char *name);
+
+// names have to be unique in a type, only an input and an output can have the same name, returns false if it was not added
+extern bool   rn_type_add_pin(RN_Pool *pool, RN_Id type_id, const char *name, RN_PinDirection dir, RN_PinType type);
+extern bool   rn_type_add_param_bool(RN_Pool *pool, RN_Id type_id, const char *name, bool value);
+extern bool   rn_type_add_param_number(RN_Pool *pool, RN_Id type_id, const char *name, float value, float min, float max, float step);
+extern bool   rn_type_add_param_select(RN_Pool *pool, RN_Id type_id, const char *name, const char **items, int item_count, int value);
+extern bool   rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *name, const char *value);
+
+extern RN_Id  rn_graph_add_node_from_type(RN_GraphData *data, RN_Pool *pool, RN_Id type_id);
 extern RN_Id  rn_graph_add_node(RN_GraphData *data, const char *type, const char *label);
 extern RN_Id  rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
 extern void   rn_graph_remove_node(RN_GraphData *data, RN_Id node_id); // also removes its pins and links, userdata is not freed
@@ -418,6 +473,8 @@ extern const char * rn_param_get_text(RN_GraphData *data, RN_Id param_id); // va
 extern void   rn_param_set_text(RN_GraphData *data, RN_Id param_id, const char *value);
 extern void   rn_param_reset(RN_GraphData *data, RN_Id param_id); // back to the value it was added with
 
+extern RN_Id  rn_node_get_pin_id(RN_GraphData *data, RN_Id node_id, const char *name, RN_PinDirection dir);
+extern RN_Id  rn_node_get_param_id(RN_GraphData *data, RN_Id node_id, const char *name);
 extern void   rn_node_set_pos(RN_GraphData *data, RN_Id n, Vector2 pos);
 extern void   rn_node_get_pos(RN_GraphData *data, RN_Id n, Vector2 *pos);
 // >>>
