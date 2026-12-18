@@ -143,7 +143,8 @@ typedef enum
     RN_UI_NODE,
     RN_UI_PARAM,
     RN_UI_DROPDOWN,
-    RN_UI_EDIT
+    RN_UI_EDIT,
+    RN_UI_MENU
 } RN_UIState;
 
 typedef enum
@@ -239,6 +240,7 @@ typedef struct
    RN_Id        id;
    char        *name;       // unique in the pool
    char        *label;      // user-visible
+   char        *category;   // group in the menu
    RN_TypeItem *items;      // pins and params in the order they are shown
    int          item_count;
 } RN_NodeType;
@@ -271,6 +273,12 @@ typedef struct
 
 typedef struct
 {
+   RN_Id       type_id; // RN_NO_ID if it is the title of a category
+   const char *text;
+} RN_MenuRow;
+
+typedef struct
+{
    RN_UIState state;
 
    Vector2    mouse_prev_pos;
@@ -297,6 +305,15 @@ typedef struct
    float      param_start_value;     // number at the beginning of the drag
    bool       param_drag_fine;       // shift was down in the last frame
    int        item_hovered;          // item of the open dropdown, -1 if none
+
+   // menu to add nodes, in screen coordinates so that the size doesn't depend on the zoom
+   Vector2     menu_pos;
+   float       menu_width;
+   RN_MenuRow *menu_rows;            // rows that match the search text
+   int         menu_row_count;
+   int         menu_row_capacity;
+   int         menu_row_selected;    // -1 if none
+   float       menu_scroll;          // first visible row
 
    // text field that is edited, all positions are in bytes
    char       text_buffer[RN_TEXT_MAX];
@@ -405,7 +422,7 @@ typedef struct
     RN_Style     *style;
     RN_GraphView *view;
     RN_UIContext *ui;
-    RN_Pool      *pool; // colors of custom pin types, can be NULL
+    RN_Pool      *pool; // types for the menu and colors of custom pin types, can be NULL
 } RN_DrawContext;
 
 /* typedef struct */
@@ -436,7 +453,7 @@ extern RN_Pool      * rn_pool_new(void);
 extern void           rn_pool_free(RN_Pool *pool);
 extern RN_PinType     rn_pool_add_pin_type(RN_Pool *pool, const char *name, Color color); // returns the existing type if the name is already used
 extern RN_PinType     rn_pool_get_pin_type(RN_Pool *pool, const char *name);              // also finds "any", "image", "audio", "video", "text", "number"
-extern RN_Id          rn_pool_add_type(RN_Pool *pool, const char *name, const char *label); // RN_NO_ID if the name is already used
+extern RN_Id          rn_pool_add_type(RN_Pool *pool, const char *name, const char *label, const char *category); // RN_NO_ID if the name is already used
 extern RN_Id          rn_pool_get_type_id(RN_Pool *pool, const char *name);
 
 // names have to be unique in a type, only an input and an output can have the same name, returns false if it was not added

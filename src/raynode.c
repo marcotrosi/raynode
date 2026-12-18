@@ -1,11 +1,13 @@
 #include "raynode.h"
 #include "raylib.h"
 #include "raymath.h"
+#include "rlgl.h"
 
 /* #include <stdio.h> */
 #include <stdbool.h>
 #include <stdlib.h>
 #include <math.h>
+#include <ctype.h>
 #include <string.h>
 
 // defines <<<
@@ -15,6 +17,9 @@
 #define RN_PARAM_BAR_HEIGHT 2.0f
 #define RN_PARAM_PADDING    6.0f
 #define RN_PARAM_ARROW_SIZE 6.0f
+#define RN_MENU_WIDTH       200.0f
+#define RN_MENU_PADDING     6.0f
+#define RN_MENU_ROWS        12 // more rows can be scrolled
 // >>>
 
 // private structs <<<
@@ -61,6 +66,7 @@ static void            rn_ui_update_param (RN_DrawContext *draw, RN_GraphData *d
 static void            rn_ui_update_dropdown(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_draw_dropdown(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_update_text(RN_DrawContext *draw, Rectangle rec, Vector2 m, bool is_number);
 static void            rn_ui_open_edit(RN_DrawContext *draw, RN_GraphData *data, RN_Id param_id);
 static void            rn_ui_close_edit(RN_DrawContext *draw, RN_GraphData *data, bool confirm);
 static void            rn_ui_insert_text(RN_UIContext *ui, const char *text, bool is_number);
@@ -69,6 +75,15 @@ static void            rn_ui_scroll_text(RN_DrawContext *draw, Rectangle value_r
 static int             rn_ui_text_at_pos(RN_DrawContext *draw, Rectangle value_rec, Vector2 pos);
 static void            rn_ui_draw_edit(RN_DrawContext *draw, Rectangle value_rec);
 
+static void            rn_ui_open_menu(RN_DrawContext *draw, Vector2 pos);
+static void            rn_ui_update_menu(RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_update_menu_rows(RN_UIContext *ui, RN_Pool *pool);
+static void            rn_ui_move_menu_row(RN_UIContext *ui, int row, int direction);
+static Rectangle       rn_ui_calc_menu_rec(RN_DrawContext *draw);
+static Rectangle       rn_ui_calc_menu_row_rec(RN_DrawContext *draw, int row);
+static void            rn_ui_draw_menu(RN_DrawContext *draw);
+
+static bool            rn_text_contains(const char *text, const char *part);
 static int             rn_text_next(const char *text, int pos);
 static int             rn_text_prev(const char *text, int pos);
 static char *          rn_text_copy(const char *text);
@@ -1179,6 +1194,13 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
          draw->ui->state             = RN_UI_SELECT;
       }
    }
+   else if (IsMouseButtonPressed(MOUSE_RIGHT_BUTTON))
+   {
+      if ((draw->ui->pin_hovered == RN_NO_ID) && (draw->ui->node_hovered == RN_NO_ID))
+      {
+         rn_ui_open_menu(draw, m_screen);
+      }
+   }
    else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE))
    {
       rn_graph_remove_selected_nodes(data, draw->view);
@@ -1631,41 +1653,23 @@ static int rn_ui_text_at_pos(RN_DrawContext *draw, Rectangle value_rec, Vector2 
    return i;
 } // >>>
 
-static void rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
+static void rn_ui_update_text(RN_DrawContext *draw, Rectangle rec, Vector2 m, bool is_number) // <<<
 {
-   RN_UIContext   *ui     = draw->ui;
-   Vector2         m      = rn_view_screen_to_world(draw->view, GetMousePosition());
-   RN_Param       *param  = rn_graph_get_param(data, ui->param_clicked);
-   RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, ui->param_clicked);
-
-   if (!param || !layout) // param was removed while typing
-   {
-      rn_ui_close_edit(draw, data, false);
-      return;
-   }
-
-   bool  is_number = (param->type == RN_PARAM_NUMBER);
-   bool  shift     = IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT);
-   bool  command   = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
-   char *text      = ui->text_buffer;
+   RN_UIContext *ui      = draw->ui;
+   char         *text    = ui->text_buffer;
+   bool          shift   = IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT);
+   bool          command = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
 
    // mouse <<<
-   if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(m, layout->value_rec))
+   if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(m, rec))
    {
-      ui->text_cursor  = rn_ui_text_at_pos(draw, layout->value_rec, m);
+      ui->text_cursor  = rn_ui_text_at_pos(draw, rec, m);
       ui->text_anchor  = shift ? ui->text_anchor : ui->text_cursor;
       ui->text_dragged = true;
    }
-   else if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) || IsMouseButtonPressed(MOUSE_MIDDLE_BUTTON))
-   {
-      // a click somewhere else confirms and then does what it always does
-      rn_ui_close_edit(draw, data, true);
-      rn_ui_update_idle(draw, data);
-      return;
-   }
    else if (ui->text_dragged)
    {
-      ui->text_cursor = rn_ui_text_at_pos(draw, layout->value_rec, m);
+      ui->text_cursor = rn_ui_text_at_pos(draw, rec, m);
    }
 
    if (!IsMouseButtonDown(MOUSE_LEFT_BUTTON))
@@ -1744,9 +1748,32 @@ static void rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
    }
    // >>>
 
-   rn_ui_scroll_text(draw, layout->value_rec);
+   rn_ui_scroll_text(draw, rec);
+} // >>>
 
-   // close <<<
+static void rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   Vector2         m      = rn_view_screen_to_world(draw->view, GetMousePosition());
+   RN_Param       *param  = rn_graph_get_param(data, draw->ui->param_clicked);
+   RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, draw->ui->param_clicked);
+
+   if (!param || !layout) // param was removed while typing
+   {
+      rn_ui_close_edit(draw, data, false);
+      return;
+   }
+
+   bool pressed = IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && !CheckCollisionPointRec(m, layout->value_rec);
+   if (pressed || IsMouseButtonPressed(MOUSE_MIDDLE_BUTTON) || IsMouseButtonPressed(MOUSE_RIGHT_BUTTON))
+   {
+      // a click somewhere else confirms and then does what it always does
+      rn_ui_close_edit(draw, data, true);
+      rn_ui_update_idle(draw, data);
+      return;
+   }
+
+   rn_ui_update_text(draw, layout->value_rec, m, param->type == RN_PARAM_NUMBER);
+
    if (IsKeyPressed(KEY_ESCAPE))
    {
       rn_ui_close_edit(draw, data, false);
@@ -1757,11 +1784,11 @@ static void rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
    }
    else if (IsKeyPressed(KEY_TAB))
    {
+      bool  shift   = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
       RN_Id next_id = rn_param_get_next_edit(data, param->id, shift ? -1 : 1);
       rn_ui_close_edit(draw, data, true);
       rn_ui_open_edit(draw, data, next_id);
    }
-   // >>>
 } // >>>
 
 static void rn_ui_draw_edit(RN_DrawContext *draw, Rectangle value_rec) // <<<
@@ -1798,6 +1825,263 @@ static void rn_ui_draw_edit(RN_DrawContext *draw, Rectangle value_rec) // <<<
    }
 
    DrawRectangleRoundedLinesEx(value_rec, RN_PARAM_ROUNDNESS, 6, 1.0f, draw->style->node_highlight);
+} // >>>
+
+static void rn_ui_open_menu(RN_DrawContext *draw, Vector2 pos) // <<<
+{
+   RN_UIContext *ui = draw->ui;
+   if (!draw->pool || (draw->pool->type_count == 0)) return;
+
+   ui->text_buffer[0]  = 0;
+   ui->text_cursor     = 0;
+   ui->text_anchor     = 0;
+   ui->text_scroll     = 0;
+   ui->text_dragged    = false;
+   ui->mouse_press_pos = pos; // the new node is added here
+   ui->mouse_prev_pos  = pos;
+   ui->menu_scroll     = 0.0f;
+   ui->state           = RN_UI_MENU;
+
+   rn_ui_update_menu_rows(ui, draw->pool);
+   rn_ui_move_menu_row(ui, -1, 1);
+
+   ui->menu_width = RN_MENU_WIDTH;
+   for (int i = 0; i < ui->menu_row_count; i++)
+   {
+      ui->menu_width = fmaxf(ui->menu_width, rn_measure_text(draw, ui->menu_rows[i].text) + (RN_MENU_PADDING * 5.0f));
+   }
+
+   // keep the complete menu inside of the window
+   ui->menu_pos   = (Vector2){0};
+   Rectangle rec  = rn_ui_calc_menu_rec(draw);
+   ui->menu_pos.x = fmaxf(0.0f, fminf(pos.x, GetScreenWidth()  - rec.width));
+   ui->menu_pos.y = fmaxf(0.0f, fminf(pos.y, GetScreenHeight() - rec.height));
+} // >>>
+
+static void rn_ui_update_menu_rows(RN_UIContext *ui, RN_Pool *pool) // <<<
+{
+   ui->menu_row_count = 0;
+
+   // every type can have its own category, so there are never more rows than that
+   if (ui->menu_row_capacity < pool->type_count * 2)
+   {
+      ui->menu_row_capacity = pool->type_count * 2;
+      ui->menu_rows         = realloc(ui->menu_rows, sizeof(RN_MenuRow) * ui->menu_row_capacity);
+   }
+
+   for (int i = 0; i < pool->type_count; i++)
+   {
+      const char *category = pool->types[i].category;
+
+      // categories are shown in the order they are used first
+      bool is_done = false;
+      for (int j = 0; j < i; j++)
+      {
+         if (strcmp(pool->types[j].category, category) == 0) is_done = true;
+      }
+      if (is_done) continue;
+
+      bool has_title = false;
+      for (int j = i; j < pool->type_count; j++)
+      {
+         RN_NodeType *type = &pool->types[j];
+         if (strcmp(type->category, category) != 0) continue;
+         if (!rn_text_contains(type->label, ui->text_buffer) && !rn_text_contains(type->name, ui->text_buffer)) continue;
+
+         if (!has_title)
+         {
+            ui->menu_rows[ui->menu_row_count++] = (RN_MenuRow){ RN_NO_ID, category };
+            has_title = true;
+         }
+         ui->menu_rows[ui->menu_row_count++] = (RN_MenuRow){ type->id, type->label };
+      }
+   }
+} // >>>
+
+static void rn_ui_move_menu_row(RN_UIContext *ui, int row, int direction) // <<<
+{
+   // next row that is not a title, stays where it was if there is none
+   for (int i = row + direction; (i >= 0) && (i < ui->menu_row_count); i += direction)
+   {
+      if (ui->menu_rows[i].type_id != RN_NO_ID)
+      {
+         ui->menu_row_selected = i;
+
+         // keep it visible, together with the title of the category
+         int first = (ui->menu_rows[i - 1].type_id == RN_NO_ID) ? i - 1 : i; // row 0 is always a title
+         if (ui->menu_scroll > first)                  ui->menu_scroll = first;
+         if (ui->menu_scroll < i - RN_MENU_ROWS + 1)   ui->menu_scroll = i - RN_MENU_ROWS + 1;
+         return;
+      }
+   }
+   if (row < 0) ui->menu_row_selected = -1;
+} // >>>
+
+static Rectangle rn_ui_calc_menu_rec(RN_DrawContext *draw) // <<<
+{
+   RN_UIContext *ui = draw->ui;
+
+   // search field and rows, at least one for the message that nothing was found
+   int row_count = (ui->menu_row_count < RN_MENU_ROWS) ? ui->menu_row_count : RN_MENU_ROWS;
+   if (row_count < 1) row_count = 1;
+
+   float row_h = draw->style->font_size + RN_MENU_PADDING;
+   return (Rectangle){ ui->menu_pos.x, ui->menu_pos.y, ui->menu_width, ((row_count + 1) * row_h) + (RN_MENU_PADDING * 3.0f) };
+} // >>>
+
+static Rectangle rn_ui_calc_menu_row_rec(RN_DrawContext *draw, int row) // <<<
+{
+   // row -1 is the search field, 0 the first visible row
+   Rectangle rec   = rn_ui_calc_menu_rec(draw);
+   float     row_h = draw->style->font_size + RN_MENU_PADDING;
+   float     y     = rec.y + RN_MENU_PADDING + ((row + 1) * row_h) + ((row >= 0) ? RN_MENU_PADDING : 0.0f);
+   return (Rectangle){ rec.x + RN_MENU_PADDING, y, rec.width - (RN_MENU_PADDING * 2.0f), row_h };
+} // >>>
+
+static void rn_ui_update_menu(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   RN_UIContext *ui = draw->ui;
+   Vector2       m  = GetMousePosition();
+
+   if (!draw->pool || IsKeyPressed(KEY_ESCAPE))
+   {
+      ui->state = RN_UI_IDLE;
+      return;
+   }
+
+   // a click somewhere else closes the menu, a right click opens it there
+   bool inside = CheckCollisionPointRec(m, rn_ui_calc_menu_rec(draw));
+   if (!inside && (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) || IsMouseButtonPressed(MOUSE_RIGHT_BUTTON) || IsMouseButtonPressed(MOUSE_MIDDLE_BUTTON)))
+   {
+      ui->state = RN_UI_IDLE;
+      if (!IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
+      {
+         rn_ui_update_idle(draw, data);
+      }
+      return;
+   }
+
+   // search
+   char last_text[RN_TEXT_MAX];
+   strcpy(last_text, ui->text_buffer);
+   rn_ui_update_text(draw, rn_ui_calc_menu_row_rec(draw, -1), m, false);
+   rn_ui_update_menu_rows(ui, draw->pool);
+   if (strcmp(last_text, ui->text_buffer) != 0)
+   {
+      ui->menu_scroll = 0.0f;
+      rn_ui_move_menu_row(ui, -1, 1);
+   }
+
+   // keyboard
+   if (IsKeyPressed(KEY_DOWN) || IsKeyPressedRepeat(KEY_DOWN)) rn_ui_move_menu_row(ui, ui->menu_row_selected,  1);
+   if (IsKeyPressed(KEY_UP)   || IsKeyPressedRepeat(KEY_UP))   rn_ui_move_menu_row(ui, ui->menu_row_selected, -1);
+
+   // mouse, only if it was used, otherwise it would fight with the keyboard
+   float wheel      = GetMouseWheelMove();
+   float max_scroll = fmaxf(0.0f, ui->menu_row_count - RN_MENU_ROWS);
+   ui->menu_scroll  = Clamp(ui->menu_scroll - wheel, 0.0f, max_scroll);
+
+   bool pressed = IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
+   bool clicked = false;
+   if (pressed || (wheel != 0.0f) || (Vector2Distance(m, ui->mouse_prev_pos) > 0.0f))
+   {
+      for (int i = 0; (i < RN_MENU_ROWS) && (i + (int)ui->menu_scroll < ui->menu_row_count); i++)
+      {
+         int row = i + (int)ui->menu_scroll;
+         if ((ui->menu_rows[row].type_id != RN_NO_ID) && CheckCollisionPointRec(m, rn_ui_calc_menu_row_rec(draw, i)))
+         {
+            ui->menu_row_selected = row;
+            clicked               = pressed;
+         }
+      }
+   }
+   ui->mouse_prev_pos = m;
+
+   // add node
+   bool enter = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+   if ((enter || clicked) && (ui->menu_row_selected >= 0) && (ui->menu_row_selected < ui->menu_row_count))
+   {
+      RN_Id node_id = rn_graph_add_node_from_type(data, draw->pool, ui->menu_rows[ui->menu_row_selected].type_id);
+      rn_node_set_pos(data, node_id, rn_view_screen_to_world(draw->view, ui->mouse_press_pos));
+      rn_view_select_node(draw->view, node_id, false);
+      ui->state = RN_UI_IDLE;
+   }
+} // >>>
+
+static void rn_ui_draw_menu(RN_DrawContext *draw) // <<<
+{
+   RN_UIContext *ui       = draw->ui;
+   Rectangle     menu_rec = rn_ui_calc_menu_rec(draw);
+   Rectangle     text_rec = rn_ui_calc_menu_row_rec(draw, -1);
+   Color         fg       = draw->style->pin_label;
+   Color         title_fg = Fade(fg, 0.6f);
+
+   // we are inside of the camera, go back to screen coordinates
+   Vector2 origin = rn_view_screen_to_world(draw->view, (Vector2){0.0f, 0.0f});
+   rlPushMatrix();
+   rlTranslatef(origin.x, origin.y, 0.0f);
+   rlScalef(1.0f / draw->view->zoom, 1.0f / draw->view->zoom, 1.0f);
+
+   DrawRectangleRec(menu_rec, draw->style->node_bg);
+   DrawRectangleLinesEx(menu_rec, 1.0f, draw->style->node_border);
+
+   DrawRectangleRounded(text_rec, RN_PARAM_ROUNDNESS, 6, draw->style->param_value_bg);
+   rn_ui_draw_edit(draw, text_rec);
+   if (ui->text_buffer[0] == 0)
+   {
+      rn_draw_text(draw, "Search", (Vector2){text_rec.x + RN_PARAM_PADDING, text_rec.y + (RN_MENU_PADDING * 0.5f)}, Fade(draw->style->param_value_fg, 0.5f));
+   }
+
+   for (int i = 0; (i < RN_MENU_ROWS) && (i + (int)ui->menu_scroll < ui->menu_row_count); i++)
+   {
+      int         row      = i + (int)ui->menu_scroll;
+      RN_MenuRow *menu_row = &ui->menu_rows[row];
+      Rectangle   rec      = rn_ui_calc_menu_row_rec(draw, i);
+      Vector2     text_pos = { rec.x + RN_MENU_PADDING, rec.y + (RN_MENU_PADDING * 0.5f) };
+
+      if (menu_row->type_id == RN_NO_ID)
+      {
+         rn_draw_text(draw, menu_row->text, text_pos, title_fg);
+         continue;
+      }
+
+      bool is_selected = (row == ui->menu_row_selected);
+      if (is_selected)
+      {
+         DrawRectangleRounded(rec, RN_PARAM_ROUNDNESS, 6, draw->style->param_value_on);
+      }
+      text_pos.x += RN_MENU_PADDING * 2.0f;
+      rn_draw_text(draw, menu_row->text, text_pos, is_selected ? draw->style->param_value_fg : fg);
+   }
+
+   if (ui->menu_row_count == 0)
+   {
+      Rectangle rec = rn_ui_calc_menu_row_rec(draw, 0);
+      rn_draw_text(draw, "Nothing found", (Vector2){rec.x + RN_MENU_PADDING, rec.y + (RN_MENU_PADDING * 0.5f)}, title_fg);
+   }
+   else if (ui->menu_row_count > RN_MENU_ROWS)
+   {
+      // scroll bar
+      Rectangle first  = rn_ui_calc_menu_row_rec(draw, 0);
+      float     height = first.height * RN_MENU_ROWS;
+      float     scale  = height / ui->menu_row_count;
+      DrawRectangleRec((Rectangle){menu_rec.x + menu_rec.width - 4.0f, first.y + ((int)ui->menu_scroll * scale), 2.0f, RN_MENU_ROWS * scale}, draw->style->node_border);
+   }
+
+   rlPopMatrix();
+} // >>>
+
+static bool rn_text_contains(const char *text, const char *part) // <<<
+{
+   // ignores upper and lower case
+   for (;; text++)
+   {
+      int i = 0;
+      while ((part[i] != 0) && (tolower((unsigned char)text[i]) == tolower((unsigned char)part[i]))) i++;
+
+      if (part[i] == 0) return true;
+      if (*text   == 0) return false;
+   }
 } // >>>
 
 static int rn_text_next(const char *text, int pos) // <<<
@@ -1950,6 +2234,7 @@ void rn_pool_free(RN_Pool *pool) // <<<
       free(type->items);
       free(type->name);
       free(type->label);
+      free(type->category);
    }
    for (int i = 0; i < pool->pin_type_count; i++)
    {
@@ -2006,7 +2291,7 @@ RN_PinType rn_pool_get_pin_type(RN_Pool *pool, const char *name) // <<<
    return RN_PIN_UNKNOWN;
 } // >>>
 
-RN_Id rn_pool_add_type(RN_Pool *pool, const char *name, const char *label) // <<<
+RN_Id rn_pool_add_type(RN_Pool *pool, const char *name, const char *label, const char *category) // <<<
 {
    if (!name || (rn_pool_get_type_id(pool, name) != RN_NO_ID))
    {
@@ -2018,9 +2303,10 @@ RN_Id rn_pool_add_type(RN_Pool *pool, const char *name, const char *label) // <<
    RN_NodeType *type = &pool->types[pool->type_count++];
 
    memset(type, 0, sizeof(*type));
-   type->id    = pool->type_count; // types are never removed
-   type->name  = rn_text_copy(name);
-   type->label = rn_text_copy(label ? label : name);
+   type->id       = pool->type_count; // types are never removed
+   type->name     = rn_text_copy(name);
+   type->label    = rn_text_copy(label ? label : name);
+   type->category = rn_text_copy(category ? category : "Other");
 
    return type->id;
 } // >>>
@@ -2204,6 +2490,7 @@ void rn_ui_free(RN_UIContext *ui) // <<<
    {
       return;
    }
+   free(ui->menu_rows);
    free(ui);
 } // >>>
 
@@ -2410,10 +2697,11 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
 
    // ASCII and the european characters (Latin-1 and Latin Extended-A)
    int codepoints[0x180 - 0x20];
-   int codepoint_count = sizeof(codepoints) / sizeof(codepoints[0]);
-   for (int i = 0; i < codepoint_count; i++)
+   int codepoint_count = 0;
+   for (int i = 0x20; i < 0x180; i++)
    {
-      codepoints[i] = 0x20 + i;
+      if ((i >= 0x7F) && (i < 0xA0)) continue; // control characters
+      codepoints[codepoint_count++] = i;
    }
 
    st->font = LoadFontEx("assets/fonts/dejavu-sans/DejaVuSans.ttf", 32, codepoints, codepoint_count);
@@ -2751,7 +3039,11 @@ void rn_view_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
-   if (draw->ui->state == RN_UI_DROPDOWN)
+   if (draw->ui->state == RN_UI_MENU)
+   {
+      rn_ui_draw_menu(draw);
+   }
+   else if (draw->ui->state == RN_UI_DROPDOWN)
    {
       rn_ui_draw_dropdown(draw, data);
    }
@@ -2917,6 +3209,7 @@ void rn_ui_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
        case RN_UI_PARAM:   rn_ui_update_param (draw, data); break;
        case RN_UI_DROPDOWN: rn_ui_update_dropdown(draw, data); break;
        case RN_UI_EDIT:    rn_ui_update_edit  (draw, data); break;
+       case RN_UI_MENU:    rn_ui_update_menu  (draw, data); break;
     }
 } // >>>
 // >>>
