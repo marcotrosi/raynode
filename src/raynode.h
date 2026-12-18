@@ -6,6 +6,7 @@
 // defines <<<
 #define RN_NO_ID 0
 #define RN_DRAG_THRESHOLD 4.0f // screen pixels, below that it is a click
+#define RN_DRAG_STEP      2.0f // screen pixels to change a number parameter by one step
 // >>>
 
 // colors <<<
@@ -111,6 +112,12 @@ typedef enum
 
 typedef enum
 {
+   RN_PARAM_BOOL,
+   RN_PARAM_NUMBER
+} RN_ParamType;
+
+typedef enum
+{
    RN_OK = 0,
    RN_LINK_ERR_NO_PIN,
    RN_LINK_ERR_DIRECTION,
@@ -127,7 +134,8 @@ typedef enum
     RN_UI_ZOOM,
     RN_UI_PAN,
     RN_UI_SELECT,
-    RN_UI_NODE
+    RN_UI_NODE,
+    RN_UI_PARAM
 } RN_UIState;
 
 typedef enum
@@ -162,6 +170,18 @@ typedef struct
 
 typedef struct
 {
+   RN_Id         id;
+   const char   *name;
+   RN_ParamType  type;
+   int           node_id;      // owner
+   bool          value_bool;   // RN_PARAM_BOOL
+   float         value_number; // RN_PARAM_NUMBER
+   float         min, max;
+   float         step;
+} RN_Param;
+
+typedef struct
+{
    RN_Id       id;
    const char *type;     // "Blur", "FFmpegFilter", etc.
    const char *label;    // user-visible
@@ -187,6 +207,9 @@ typedef struct
 
    RN_Pin  *pins;
    int      pin_count;
+
+   RN_Param *params;
+   int       param_count;
 
    RN_Link *links;
    int      link_count;
@@ -217,6 +240,10 @@ typedef struct
 
    RN_Id      link_floating;
 
+   RN_Id      param_hovered;
+   RN_Id      param_clicked;
+   float      param_start_value;     // number at the beginning of the drag
+
 
 } RN_UIContext;
 
@@ -243,6 +270,13 @@ typedef struct
 
 typedef struct
 {
+   RN_Id     param_id;
+   Vector2   label_pos;
+   Rectangle value_rec;
+} RN_ParamLayout;
+
+typedef struct
+{
    RN_Id         *selection;
    int            selection_count;
    int            selection_capacity;
@@ -254,6 +288,10 @@ typedef struct
    RN_PinLayout  *pin_layouts;
    int            pin_layout_count;
    int            pin_layout_capacity;
+
+   RN_ParamLayout *param_layouts;
+   int             param_layout_count;
+   int             param_layout_capacity;
 
    Vector2        pan;
    float          zoom;
@@ -271,6 +309,7 @@ typedef struct
     float pin_spacing_open;
     float pin_spacing_closed;
     float pin_label_spacing; // min gap between input and output label
+    float param_value_width; // min width of the control on the right side
     float link_thickness;
 
     // colors
@@ -287,6 +326,9 @@ typedef struct
     Color pin_video;
     Color pin_text;
     Color pin_number;
+    Color param_value_bg;
+    Color param_value_fg;
+    Color param_value_on;
     Color link_connected;
     Color link_connecting;
 
@@ -337,6 +379,15 @@ extern void   rn_view_draw(RN_DrawContext *draw, RN_GraphData *data);
 extern void   rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data);
 
 extern RN_Id  rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *name, RN_PinDirection dir, RN_PinType type);
+
+// pins and parameters are shown in the order they are added to the node
+extern RN_Id  rn_node_add_param_bool(RN_GraphData *data, RN_Id node_id, const char *name, bool value);
+extern RN_Id  rn_node_add_param_number(RN_GraphData *data, RN_Id node_id, const char *name, float value, float min, float max, float step);
+extern bool   rn_param_get_bool(RN_GraphData *data, RN_Id param_id);
+extern void   rn_param_set_bool(RN_GraphData *data, RN_Id param_id, bool value);
+extern float  rn_param_get_number(RN_GraphData *data, RN_Id param_id);
+extern void   rn_param_set_number(RN_GraphData *data, RN_Id param_id, float value);
+
 extern void   rn_node_set_pos(RN_GraphData *data, RN_Id n, Vector2 pos);
 extern void   rn_node_get_pos(RN_GraphData *data, RN_Id n, Vector2 *pos);
 // >>>

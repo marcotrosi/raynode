@@ -28,10 +28,14 @@ int main(void)
    RN_Id p4    = rn_node_add_pin(gd, blur, "Image", RN_PIN_INPUT, RN_PIN_IMAGE);
    RN_Id bout  = rn_node_add_pin(gd, blur, "Image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
 
+   (void)rn_node_add_param_number(gd, blur, "Radius", 5.0f, 0.0f, 100.0f, 1.0f);
+   (void)rn_node_add_param_bool(gd, blur, "Invert", false);
+   (void)rn_node_add_pin(gd, blur, "Mask", RN_PIN_INPUT, RN_PIN_IMAGE);
+
    RN_Id save  = rn_graph_add_node(gd, "Save", "Save PNG"); rn_node_set_pos(gd, save, (Vector2){600, 200});
    RN_Id sin   = rn_node_add_pin(gd, save, "image", RN_PIN_INPUT, RN_PIN_IMAGE);
 
-   RN_Id text  = rn_graph_add_node(gd, "Text", "Draw Text"); rn_node_set_pos(gd, text, (Vector2){400, 350});
+   RN_Id text  = rn_graph_add_node(gd, "Text", "Draw Text"); rn_node_set_pos(gd, text, (Vector2){400, 370});
    (void)rn_node_add_pin(gd, text, "Text", RN_PIN_INPUT, RN_PIN_TEXT);
    (void)rn_node_add_pin(gd, text, "Any", RN_PIN_INPUT, RN_PIN_ANY);
 
@@ -43,9 +47,11 @@ int main(void)
    (void)rn_node_add_pin(gd, types, "Text",   RN_PIN_INPUT, RN_PIN_TEXT);
    (void)rn_node_add_pin(gd, types, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
 
-   RN_Id mix   = rn_graph_add_node(gd, "Mix", "Mix"); rn_node_set_pos(gd, mix, (Vector2){400, 450});
+   RN_Id mix   = rn_graph_add_node(gd, "Mix", "Mix"); rn_node_set_pos(gd, mix, (Vector2){400, 470});
    (void)rn_node_add_pin(gd, mix, "Background Video", RN_PIN_INPUT,  RN_PIN_VIDEO);
    (void)rn_node_add_pin(gd, mix, "Combined Result",  RN_PIN_OUTPUT, RN_PIN_VIDEO);
+   (void)rn_node_add_param_number(gd, mix, "Opacity", 0.5f, 0.0f, 1.0f, 0.01f);
+   (void)rn_node_add_param_bool(gd, mix, "Mute", true);
 
    (void)rn_graph_add_link(gd, lout, bin);
    (void)rn_graph_add_link(gd, bout, sin);

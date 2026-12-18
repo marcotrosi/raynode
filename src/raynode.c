@@ -12,6 +12,23 @@
 #define RN_TITLE_X_CLOSED 30.0f
 // >>>
 
+// private structs <<<
+// walks through the pins and params of a node in the order they were added
+typedef struct
+{
+   RN_Pin   *pin;       // current item is either a pin
+   RN_Param *param;     // or a param, the other one is NULL
+   int       row;       // row of the current item in an open node
+   int       pin_order; // nth pin of its direction, used in a closed node
+   int       row_count;
+
+   // internal state
+   int       pin_idx, param_idx;
+   int       in_row, out_row;
+   int       in_order, out_order;
+} RN_ItemIterator;
+// >>>
+
 // private prototypes <<<
 static inline RN_Id    rn_next_id(RN_GraphData *data);
 static        void     rn_draw_text(RN_DrawContext *draw, const char *text, Vector2 pos, Color color);
@@ -25,6 +42,7 @@ static Vector2         rn_view_screen_to_world(RN_GraphView *view, Vector2 scree
 static Vector2         rn_view_get_pin_pos(RN_GraphView *view, RN_Id pin_id);
 static RN_NodeLayout * rn_view_get_node_layout(RN_GraphView *view, RN_Id node_id);
 static RN_PinLayout  * rn_view_get_pin_layout(RN_GraphView *view, RN_Id pin_id);
+static RN_ParamLayout *rn_view_get_param_layout(RN_GraphView *view, RN_Id param_id);
 
 static void            rn_ui_update_idle  (RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_move  (RN_DrawContext *draw, RN_GraphData *data);
@@ -34,12 +52,15 @@ static void            rn_ui_update_pan   (RN_DrawContext *draw, RN_GraphData *d
 static void            rn_ui_update_select(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_zoom  (RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_node  (RN_DrawContext *draw, RN_GraphData *data);
+static void            rn_ui_update_param (RN_DrawContext *draw, RN_GraphData *data);
 
 static Rectangle       rn_ui_get_select_rec(RN_DrawContext *draw);
 
 static RN_Node *       rn_graph_get_node(RN_GraphData *data, RN_Id node_id);
 static int             rn_graph_get_node_index(RN_GraphData *data, RN_Id node_id);
 static RN_Pin  *       rn_graph_get_pin (RN_GraphData *data, RN_Id pin_id );
+static RN_Param *      rn_graph_get_param(RN_GraphData *data, RN_Id param_id);
+static RN_Param *      rn_graph_new_param(RN_GraphData *data, RN_Id node_id, const char *name, RN_ParamType type);
 static RN_Link *       rn_graph_get_link(RN_GraphData *data, RN_Id link_id);
 static bool            rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
 static RN_Id           rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id);
@@ -49,6 +70,8 @@ static void            rn_graph_move_selected_nodes(RN_GraphData *data, RN_Graph
 static void            rn_graph_remove_selected_nodes(RN_GraphData *data, RN_GraphView *view);
 
 static int             rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir);
+static bool            rn_node_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *it);
+static int             rn_node_count_rows(RN_GraphData *data, RN_Node *n);
 static float           rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
 static void            rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
 static void            rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
@@ -66,6 +89,12 @@ static void            rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *da
 static Color           rn_pin_get_color(RN_DrawContext *draw, RN_PinType type);
 static void            rn_pin_draw(RN_DrawContext *draw, RN_Node *n, RN_Pin *p);
 static void            rn_pin_draw_label(RN_DrawContext *draw, RN_Pin *p, RN_PinLayout *layout);
+
+static float           rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param);
+static void            rn_param_calc_layout(RN_DrawContext *draw, RN_Param *param, RN_NodeLayout *node_layout, RN_ParamLayout *layout, int row);
+static const char *    rn_param_format_number(RN_Param *param, float value);
+static RN_Id           rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos);
+static void            rn_param_draw(RN_DrawContext *draw, RN_Param *param);
 
 static void            rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link);
 // >>>
@@ -198,6 +227,19 @@ static RN_PinLayout * rn_view_get_pin_layout(RN_GraphView *view, RN_Id pin_id) /
    return NULL;
 } // >>>
 
+static RN_ParamLayout * rn_view_get_param_layout(RN_GraphView *view, RN_Id param_id) // <<<
+{
+   for (int i = 0; i < view->param_layout_count; i++)
+   {
+      if (view->param_layouts[i].param_id == param_id)
+      {
+         return &(view->param_layouts[i]);
+      }
+   }
+
+   return NULL;
+} // >>>
+
 static RN_Node *rn_graph_get_node(RN_GraphData *data, RN_Id node_id) // <<<
 {
    if (node_id == RN_NO_ID) return NULL;
@@ -236,6 +278,38 @@ static RN_Pin *rn_graph_get_pin(RN_GraphData *data, RN_Id pin_id) // <<<
    return NULL;
 } // >>>
 
+static RN_Param *rn_graph_get_param(RN_GraphData *data, RN_Id param_id) // <<<
+{
+   for (int i = 0; i < data->param_count; i++)
+   {
+      if (data->params[i].id == param_id)
+      {
+         return &data->params[i];
+      }
+   }
+   return NULL;
+} // >>>
+
+static RN_Param *rn_graph_new_param(RN_GraphData *data, RN_Id node_id, const char *name, RN_ParamType type) // <<<
+{
+   if (!rn_graph_get_node(data, node_id))
+   {
+      return NULL;
+   }
+
+   data->params = realloc(data->params, sizeof(RN_Param) * (data->param_count + 1));
+
+   RN_Param *param = &data->params[data->param_count++];
+
+   memset(param, 0, sizeof(*param));
+   param->id      = rn_next_id(data);
+   param->name    = name;
+   param->type    = type;
+   param->node_id = node_id;
+
+   return param;
+} // >>>
+
 static RN_Link *rn_graph_get_link(RN_GraphData *data, RN_Id link_id) // <<<
 {
    for (int i = 0; i < data->link_count; i++)
@@ -248,37 +322,88 @@ static RN_Link *rn_graph_get_link(RN_GraphData *data, RN_Id link_id) // <<<
    return NULL;
 } // >>>
 
+static bool rn_node_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *it) // <<<
+{
+   // pins and params share the id counter, so the smaller id was added first
+   while (it->pin_idx   < data->pin_count   && data->pins[it->pin_idx].node_id     != n->id) it->pin_idx++;
+   while (it->param_idx < data->param_count && data->params[it->param_idx].node_id != n->id) it->param_idx++;
+
+   it->pin   = (it->pin_idx   < data->pin_count)   ? &data->pins[it->pin_idx]     : NULL;
+   it->param = (it->param_idx < data->param_count) ? &data->params[it->param_idx] : NULL;
+
+   if (it->pin && it->param)
+   {
+      if (it->pin->id < it->param->id) it->param = NULL;
+      else                             it->pin   = NULL;
+   }
+
+   if (it->pin)
+   {
+      // consecutive pins share rows, the nth input is next to the nth output
+      bool is_input = (it->pin->direction == RN_PIN_INPUT);
+      it->row       = is_input ? it->in_row++   : it->out_row++;
+      it->pin_order = is_input ? it->in_order++ : it->out_order++;
+      it->pin_idx++;
+   }
+   else if (it->param)
+   {
+      // a param has its own row, pins that follow start below
+      it->row     = it->row_count;
+      it->in_row  = it->row + 1;
+      it->out_row = it->row + 1;
+      it->param_idx++;
+   }
+   else
+   {
+      return false;
+   }
+
+   if (it->row >= it->row_count) it->row_count = it->row + 1;
+
+   return true;
+} // >>>
+
+static int rn_node_count_rows(RN_GraphData *data, RN_Node *n) // <<<
+{
+   RN_ItemIterator it = {0};
+   while (rn_node_next_item(data, n, &it));
+   return it.row_count;
+} // >>>
+
 static float rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
 {
    // title, uses the bigger offset of the closed node so that the width doesn't change on toggle
    float width = fmaxf(draw->style->node_min_width, RN_TITLE_X_CLOSED + rn_measure_text(draw, n->label) + RN_TITLE_X_OPEN);
 
-   // widest row, a row is the nth input next to the nth output
-   int row_count = (n->pin_in_count > n->pin_out_count) ? n->pin_in_count : n->pin_out_count;
+   // widest row, left is an input or param label, right is an output label or param value
+   int row_count = rn_node_count_rows(data, n);
    for (int row = 0; row < row_count; row++)
    {
-      float in_width  = 0.0f;
-      float out_width = 0.0f;
-      int   in_index  = 0;
-      int   out_index = 0;
+      float left_width  = 0.0f;
+      float right_width = 0.0f;
 
-      for (int i = 0; i < data->pin_count; i++)
+      RN_ItemIterator it = {0};
+      while (rn_node_next_item(data, n, &it))
       {
-         RN_Pin *p = &data->pins[i];
-         if (p->node_id != n->id) continue;
+         if (it.row != row) continue;
 
-         if (p->direction == RN_PIN_INPUT)
+         if (it.param)
          {
-            if (in_index++ == row) in_width = rn_measure_text(draw, p->name);
+            left_width  = rn_measure_text(draw, it.param->name);
+            right_width = rn_param_calc_value_width(draw, it.param);
+         }
+         else if (it.pin->direction == RN_PIN_INPUT)
+         {
+            left_width = rn_measure_text(draw, it.pin->name);
          }
          else
          {
-            if (out_index++ == row) out_width = rn_measure_text(draw, p->name);
+            right_width = rn_measure_text(draw, it.pin->name);
          }
       }
 
-      float spacing = ((in_width > 0.0f) && (out_width > 0.0f)) ? draw->style->pin_label_spacing : 0.0f;
-      width = fmaxf(width, (draw->style->pin_radius * 4.0f) + in_width + spacing + out_width); // label offset is 2x radius per side
+      float spacing = ((left_width > 0.0f) && (right_width > 0.0f)) ? draw->style->pin_label_spacing : 0.0f;
+      width = fmaxf(width, (draw->style->pin_radius * 4.0f) + left_width + spacing + right_width); // label offset is 2x radius per side
    }
 
    return ceilf(width);
@@ -309,7 +434,7 @@ static void rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Nod
       float title_height = draw->style->font_size * 1.5f; // 50% more than the font size
       float pin_spacing  = draw->style->pin_spacing_open;
 
-      n->height = title_height + (fmaxf(n->pin_in_count, n->pin_out_count) * (draw->style->font_size + pin_spacing)) + pin_spacing;
+      n->height = title_height + (rn_node_count_rows(data, n) * (draw->style->font_size + pin_spacing)) + pin_spacing;
 
       layout->node_rec        = (Rectangle){n->x, n->y, n->width, n->height};
       layout->node_roundness  = draw->style->node_radius / (fminf(n->width, n->height) * 0.5f);
@@ -543,6 +668,99 @@ static void rn_pin_draw_label(RN_DrawContext *draw, RN_Pin *p, RN_PinLayout *lay
    rn_draw_text(draw, p->name, text_pos, draw->style->pin_label);
 } // >>>
 
+static const char * rn_param_format_number(RN_Param *param, float value) // <<<
+{
+   // show as many decimals as the step needs
+   int   decimals = 0;
+   float step     = param->step;
+   while ((decimals < 4) && (fabsf(step - roundf(step)) > 0.001f))
+   {
+      step *= 10.0f;
+      decimals++;
+   }
+   return TextFormat("%.*f", decimals, value);
+} // >>>
+
+static float rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param) // <<<
+{
+   float min_width = draw->style->param_value_width;
+
+   if (param->type != RN_PARAM_NUMBER)
+   {
+      return min_width;
+   }
+
+   // use the limits and not the value, otherwise the width changes while dragging
+   float padding = draw->style->pin_radius * 2.0f;
+   float width   = fmaxf(rn_measure_text(draw, rn_param_format_number(param, param->min)),
+                         rn_measure_text(draw, rn_param_format_number(param, param->max)));
+   return Clamp(width + padding, min_width, min_width * 2.0f);
+} // >>>
+
+static void rn_param_calc_layout(RN_DrawContext *draw, RN_Param *param, RN_NodeLayout *node_layout, RN_ParamLayout *layout, int row) // <<<
+{
+   float row_h  = draw->style->font_size + node_layout->pin_spacing;
+   float offset = draw->style->pin_radius * 2.0f; // same as pin labels
+   float text_y = node_layout->node_rec.y + node_layout->title_height + node_layout->pin_spacing + (row * row_h);
+   float width  = rn_param_calc_value_width(draw, param);
+   float height = draw->style->font_size + (node_layout->pin_spacing * 0.6f);
+
+   layout->param_id  = param->id;
+   layout->label_pos = (Vector2){ node_layout->node_rec.x + offset, text_y };
+   layout->value_rec = (Rectangle){ node_layout->node_rec.x + node_layout->node_rec.width - offset - width,
+                                    text_y - ((height - draw->style->font_size) * 0.5f),
+                                    width, height };
+} // >>>
+
+static RN_Id rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos) // <<<
+{
+   RN_Node *n = rn_graph_get_node(data, node_id);
+   if (!n || n->is_closed) return RN_NO_ID;
+
+   for (int i = 0; i < data->param_count; i++)
+   {
+      if (data->params[i].node_id != node_id) continue;
+
+      RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, data->params[i].id);
+      if (layout && CheckCollisionPointRec(pos, layout->value_rec))
+      {
+         return data->params[i].id;
+      }
+   }
+   return RN_NO_ID;
+} // >>>
+
+static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
+{
+   RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, param->id);
+   if (!layout) return;
+
+   const char *text  = NULL;
+   Color       color = draw->style->param_value_bg;
+
+   switch (param->type)
+   {
+      case RN_PARAM_BOOL:
+         text = param->value_bool ? "On" : "Off";
+         if (param->value_bool) color = draw->style->param_value_on;
+         break;
+
+      case RN_PARAM_NUMBER:
+         text = rn_param_format_number(param, param->value_number);
+         break;
+   }
+
+   Rectangle rec      = layout->value_rec;
+   Vector2   text_pos = { rec.x + ((rec.width - rn_measure_text(draw, text)) * 0.5f), rec.y + ((rec.height - draw->style->font_size) * 0.5f) };
+
+   if (param->name)
+   {
+      rn_draw_text(draw, param->name, layout->label_pos, draw->style->pin_label);
+   }
+   DrawRectangleRounded(rec, 0.4f, 6, color);
+   rn_draw_text(draw, text, text_pos, draw->style->param_value_fg);
+} // >>>
+
 static void rn_view_select_node(RN_GraphView *view, RN_Id id, bool multi) // <<<
 {
    if (!multi)
@@ -656,6 +874,7 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
    Vector2 m              = rn_view_screen_to_world(draw->view, m_screen);
    draw->ui->pin_hovered  = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
    draw->ui->node_hovered = (draw->ui->pin_hovered == RN_NO_ID) ? rn_node_at_pos(data, m) : RN_NO_ID;
+   draw->ui->param_hovered = rn_param_at_pos(draw, data, draw->ui->node_hovered, m);
    draw->ui->mouse_wheel  = GetMouseWheelMove();
 
    bool multi = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
@@ -681,6 +900,17 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
          }
 
          draw->ui->pin_clicked = draw->ui->pin_hovered;
+      }
+      else if (draw->ui->param_hovered != RN_NO_ID)
+      {
+         rn_graph_raise_node(data, draw->ui->node_hovered);
+
+         draw->ui->param_clicked     = draw->ui->param_hovered;
+         draw->ui->param_start_value = rn_param_get_number(data, draw->ui->param_hovered);
+         draw->ui->mouse_press_pos   = m_screen;
+         draw->ui->mouse_dragged     = false;
+         draw->ui->node_last_clicked = RN_NO_ID;
+         draw->ui->state             = RN_UI_PARAM;
       }
       else if (draw->ui->node_hovered != RN_NO_ID)
       {
@@ -937,6 +1167,44 @@ static void rn_ui_update_node(RN_DrawContext *draw, RN_GraphData *data) // <<<
       draw->ui->state        = RN_UI_IDLE;
    }
 } // >>>
+
+static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
+{
+   Vector2   m     = GetMousePosition();
+   RN_Param *param = rn_graph_get_param(data, draw->ui->param_clicked);
+
+   if (!param) // param was removed while dragging
+   {
+      draw->ui->param_clicked = RN_NO_ID;
+      draw->ui->state         = RN_UI_IDLE;
+      return;
+   }
+
+   if (!draw->ui->mouse_dragged && (Vector2Distance(m, draw->ui->mouse_press_pos) > RN_DRAG_THRESHOLD))
+   {
+      draw->ui->mouse_dragged  = true;
+      draw->ui->mouse_prev_pos = m; // count from here, so the value doesn't jump
+   }
+
+   if ((param->type == RN_PARAM_NUMBER) && draw->ui->mouse_dragged)
+   {
+      float steps = roundf((m.x - draw->ui->mouse_prev_pos.x) / RN_DRAG_STEP);
+      rn_param_set_number(data, param->id, draw->ui->param_start_value + (steps * param->step));
+   }
+
+   if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+   {
+      // like a button, releasing somewhere else does nothing
+      RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, param->id);
+      if ((param->type == RN_PARAM_BOOL) && layout && CheckCollisionPointRec(rn_view_screen_to_world(draw->view, m), layout->value_rec))
+      {
+         rn_param_set_bool(data, param->id, !param->value_bool);
+      }
+
+      draw->ui->param_clicked = RN_NO_ID;
+      draw->ui->state         = RN_UI_IDLE;
+   }
+} // >>>
 // >>>
 
 // public functions <<<
@@ -956,6 +1224,7 @@ void rn_graph_free(RN_GraphData *data) // <<<
 {
    free(data->nodes);
    free(data->pins);
+   free(data->params);
    free(data->links);
    free(data);
 } // >>>
@@ -999,6 +1268,7 @@ void rn_view_free(RN_GraphView *view) // <<<
    if (view->selection)    free(view->selection);
    if (view->node_layouts) free(view->node_layouts);
    if (view->pin_layouts)  free(view->pin_layouts);
+   if (view->param_layouts) free(view->param_layouts);
    
    free(view);
 } // >>>
@@ -1026,6 +1296,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_spacing_open         = 10.0f;
             st->pin_spacing_closed       = 4.0f;
             st->pin_label_spacing        = 20.0f;
+            st->param_value_width        = 60.0f;
             st->link_thickness           = 2.0f;
 
             // colors
@@ -1042,6 +1313,9 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_video                = RN_VIOLET;
             st->pin_text                 = RN_AZURE;
             st->pin_number               = RN_PUMPKIN;
+            st->param_value_bg           = RN_GRAY4;
+            st->param_value_fg           = RN_GRAY9;
+            st->param_value_on           = RN_PETROL;
             st->link_connected           = RN_GRAY8;
             st->link_connecting          = RN_HONEY;
 
@@ -1063,6 +1337,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_spacing_open         = 10.0f;
             st->pin_spacing_closed       = 4.0f;
             st->pin_label_spacing        = 20.0f;
+            st->param_value_width        = 60.0f;
             st->link_thickness           = 2.0f;
 
             // colors
@@ -1079,6 +1354,9 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_video                = RN_VIOLET;
             st->pin_text                 = RN_AZURE;
             st->pin_number               = RN_PUMPKIN;
+            st->param_value_bg           = RN_GRAY4;
+            st->param_value_fg           = RN_GRAY9;
+            st->param_value_on           = RN_PETROL;
             st->link_connected           = RN_GRAY3;
             st->link_connecting          = RN_HONEY;
 
@@ -1100,6 +1378,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_spacing_open         = 10.0f;
             st->pin_spacing_closed       = 4.0f;
             st->pin_label_spacing        = 20.0f;
+            st->param_value_width        = 60.0f;
             st->link_thickness           = 2.0f;
 
             // colors
@@ -1116,6 +1395,9 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_video                = RN_VIOLET;
             st->pin_text                 = RN_AZURE;
             st->pin_number               = RN_PUMPKIN;
+            st->param_value_bg           = RN_GRAY9;
+            st->param_value_fg           = RN_GRAY2;
+            st->param_value_on           = RN_STEEL;
             st->link_connected           = RN_GRAY8;
             st->link_connecting          = RN_HONEY;
 
@@ -1137,6 +1419,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_spacing_open         = 10.0f;
             st->pin_spacing_closed       = 4.0f;
             st->pin_label_spacing        = 20.0f;
+            st->param_value_width        = 60.0f;
             st->link_thickness           = 2.0f;
 
             // colors
@@ -1153,6 +1436,9 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_video                = RN_VIOLET;
             st->pin_text                 = RN_AZURE;
             st->pin_number               = RN_PUMPKIN;
+            st->param_value_bg           = RN_GRAY9;
+            st->param_value_fg           = RN_GRAY2;
+            st->param_value_on           = RN_STEEL;
             st->link_connected           = RN_GRAY7;
             st->link_connecting          = RN_HONEY;
 
@@ -1236,6 +1522,63 @@ RN_Id rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *name, RN_Pi
    return p->id;
 } // >>>
 
+RN_Id rn_node_add_param_bool(RN_GraphData *data, RN_Id node_id, const char *name, bool value) // <<<
+{
+   RN_Param *param = rn_graph_new_param(data, node_id, name, RN_PARAM_BOOL);
+   if (!param)
+   {
+      return RN_NO_ID;
+   }
+
+   param->value_bool = value;
+   return param->id;
+} // >>>
+
+RN_Id rn_node_add_param_number(RN_GraphData *data, RN_Id node_id, const char *name, float value, float min, float max, float step) // <<<
+{
+   RN_Param *param = rn_graph_new_param(data, node_id, name, RN_PARAM_NUMBER);
+   if (!param)
+   {
+      return RN_NO_ID;
+   }
+
+   param->min          = min;
+   param->max          = max;
+   param->step         = (step > 0.0f) ? step : 1.0f;
+   param->value_number = Clamp(value, min, max);
+   return param->id;
+} // >>>
+
+bool rn_param_get_bool(RN_GraphData *data, RN_Id param_id) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   return param && (param->type == RN_PARAM_BOOL) && param->value_bool;
+} // >>>
+
+void rn_param_set_bool(RN_GraphData *data, RN_Id param_id, bool value) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   if (param && (param->type == RN_PARAM_BOOL))
+   {
+      param->value_bool = value;
+   }
+} // >>>
+
+float rn_param_get_number(RN_GraphData *data, RN_Id param_id) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   return (param && (param->type == RN_PARAM_NUMBER)) ? param->value_number : 0.0f;
+} // >>>
+
+void rn_param_set_number(RN_GraphData *data, RN_Id param_id, float value) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   if (param && (param->type == RN_PARAM_NUMBER))
+   {
+      param->value_number = Clamp(value, param->min, param->max);
+   }
+} // >>>
+
 RN_Id rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
 {
    if (!rn_graph_can_link(data, from_pin_id, to_pin_id))
@@ -1276,6 +1619,17 @@ void rn_graph_remove_node(RN_GraphData *data, RN_Id node_id) // <<<
       }
    }
    data->pin_count = pin_count;
+
+   // same for the params
+   int param_count = 0;
+   for (int i = 0; i < data->param_count; i++)
+   {
+      if (data->params[i].node_id != node_id)
+      {
+         data->params[param_count++] = data->params[i];
+      }
+   }
+   data->param_count = param_count;
 
    // remove node by shifting array left, this keeps the drawing order
    for (int i = node_idx; i + 1 < data->node_count; i++)
@@ -1320,6 +1674,14 @@ void rn_graph_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
          if (data->pins[j].node_id == n->id)
          {
             rn_pin_draw(draw, n, &data->pins[j]);
+         }
+      }
+
+      for (int j = 0; (j < data->param_count) && !n->is_closed; j++)
+      {
+         if (data->params[j].node_id == n->id)
+         {
+            rn_param_draw(draw, &data->params[j]);
          }
       }
    }
@@ -1419,24 +1781,35 @@ void rn_view_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
       draw->view->pin_layouts = realloc(draw->view->pin_layouts, sizeof(RN_PinLayout) * data->pin_count);
       draw->view->pin_layout_capacity = data->pin_count;
    }
+   // >>>
 
-   // Track which pin index we are at for each node to calculate Y offset
-   int *in_index  = calloc(data->node_count, sizeof(int));
-   int *out_index = calloc(data->node_count, sizeof(int));
-
-   for (int i = 0; i < data->pin_count; i++)
+   // params <<<
+   draw->view->param_layout_count = data->param_count;
+   if (draw->view->param_layout_capacity < data->param_count)
    {
-      RN_Pin *p = &data->pins[i];
-      int node_idx = rn_graph_get_node_index(data, p->node_id);
-
-      // Determine if this is the 0th, 1st, 2nd... pin for this node/direction
-      int current_idx = (p->direction == RN_PIN_INPUT) ? in_index[node_idx]++ : out_index[node_idx]++;
-
-      rn_pin_calc_layout(draw, data, p, &draw->view->pin_layouts[i], current_idx);
+      draw->view->param_layouts = realloc(draw->view->param_layouts, sizeof(RN_ParamLayout) * data->param_count);
+      draw->view->param_layout_capacity = data->param_count;
    }
+   // >>>
 
-   free(in_index);
-   free(out_index);
+   // pin and param positions <<<
+   for (int i = 0; i < data->node_count; i++)
+   {
+      RN_Node         *n  = &data->nodes[i];
+      RN_ItemIterator  it = {0};
+
+      while (rn_node_next_item(data, n, &it))
+      {
+         if (it.pin)
+         {
+            rn_pin_calc_layout(draw, data, it.pin, &draw->view->pin_layouts[it.pin - data->pins], n->is_closed ? it.pin_order : it.row);
+         }
+         else
+         {
+            rn_param_calc_layout(draw, it.param, &draw->view->node_layouts[i], &draw->view->param_layouts[it.param - data->params], it.row);
+         }
+      }
+   }
    // >>>
 
 } // >>>
@@ -1453,6 +1826,7 @@ void rn_ui_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
        case RN_UI_PAN:     rn_ui_update_pan   (draw, data); break;
        case RN_UI_SELECT:  rn_ui_update_select(draw, data); break;
        case RN_UI_NODE:    rn_ui_update_node  (draw, data); break;
+       case RN_UI_PARAM:   rn_ui_update_param (draw, data); break;
     }
 } // >>>
 // >>>
