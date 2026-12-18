@@ -3,7 +3,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 
-/* #include <stdio.h> */
+#include <stdio.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <math.h>
@@ -37,6 +37,20 @@ typedef struct
    int       in_row, out_row;
    int       in_order, out_order;
 } RN_ItemIterator;
+
+struct RN_Run
+{
+   RN_GraphData *data;
+   RN_Pool      *pool;
+   RN_NodeType  *type;         // of the current node
+   RN_Id         node_id;      // current node
+
+   void        **outputs;      // value for each pin, same index as in data->pins
+   bool         *has_output;
+
+   void        **values;       // every value only once, a node can also pass on its input
+   int           value_count;
+};
 // >>>
 
 // private prototypes <<<
@@ -97,6 +111,10 @@ static bool            rn_pool_has_pin_type(RN_Pool *pool, RN_PinType type);
 static RN_TypeItem *   rn_type_new_param(RN_Pool *pool, RN_Id type_id, const char *name, RN_ParamType type);
 static RN_TypeItem *   rn_type_new_item(RN_NodeType *type);
 static void            rn_type_free_item(RN_TypeItem *item);
+
+static bool            rn_run_node(RN_Run *run, RN_Id node_id);
+static bool            rn_run_is_end_node(RN_Run *run, RN_Node *n);
+static RN_Id           rn_run_get_param_id(RN_Run *run, const char *name, RN_ParamType type);
 
 static RN_Node *       rn_graph_get_node(RN_GraphData *data, RN_Id node_id);
 static int             rn_graph_get_node_index(RN_GraphData *data, RN_Id node_id);
@@ -2245,6 +2263,55 @@ static void rn_type_free_item(RN_TypeItem *item) // <<<
    }
    free(item->param.items);
 } // >>>
+
+static bool rn_run_is_end_node(RN_Run *run, RN_Node *n) // <<<
+{
+   RN_NodeType *type = rn_pool_get_type(run->pool, rn_pool_get_type_id(run->pool, n->type));
+   return type && type->action && (n->pin_out_count == 0);
+} // >>>
+
+static bool rn_run_node(RN_Run *run, RN_Id node_id) // <<<
+{
+   RN_GraphData *data = run->data;
+   RN_Node      *n    = rn_graph_get_node(data, node_id);
+
+   run->node_id = node_id;
+   run->type    = rn_pool_get_type(run->pool, rn_pool_get_type_id(run->pool, n->type));
+
+   if (!run->type || !run->type->action)
+   {
+      return rn_run_error(run, "This node has no action");
+   }
+
+   if (!run->type->action(run))
+   {
+      return rn_run_error(run, "The action failed"); // only used if the action didn't set an error
+   }
+
+   // the next nodes would think that they are not linked
+   for (int i = 0; i < data->pin_count; i++)
+   {
+      RN_Pin *p = &data->pins[i];
+      if ((p->node_id == node_id) && (p->direction == RN_PIN_OUTPUT) && rn_pin_has_link(data, p->id) && !run->has_output[i])
+      {
+         return rn_run_error(run, TextFormat("The action didn't set the output \"%s\"", p->name));
+      }
+   }
+
+   return data->error_text[0] == 0; // also fails if a wrong name was used
+} // >>>
+
+static RN_Id rn_run_get_param_id(RN_Run *run, const char *name, RN_ParamType type) // <<<
+{
+   RN_Id     param_id = rn_node_get_param_id(run->data, run->node_id, name);
+   RN_Param *param    = rn_graph_get_param(run->data, param_id);
+   if (!param || (param->type != type))
+   {
+      rn_run_error(run, TextFormat("The action uses a parameter \"%s\" that doesn't exist or has another type", name ? name : ""));
+      return RN_NO_ID;
+   }
+   return param_id;
+} // >>>
 // >>>
 
 // public functions <<<
@@ -2454,6 +2521,182 @@ bool rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *name, cons
 
    item->param.value_text = rn_text_copy(value);
    return true;
+} // >>>
+
+bool rn_type_set_action(RN_Pool *pool, RN_Id type_id, RN_Action action, void *userdata) // <<<
+{
+   RN_NodeType *type = rn_pool_get_type(pool, type_id);
+   if (!type)
+   {
+      return false;
+   }
+
+   type->action   = action;
+   type->userdata = userdata;
+   return true;
+} // >>>
+
+void rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value) // <<<
+{
+   pool->free_value = free_value;
+} // >>>
+
+bool rn_graph_run(RN_GraphData *data, RN_Pool *pool) // <<<
+{
+   data->error_node_id = RN_NO_ID;
+   data->error_text[0] = 0;
+
+   RN_Run run     = {0};
+   run.data       = data;
+   run.pool       = pool;
+   run.outputs    = calloc(data->pin_count + 1, sizeof(void *));
+   run.has_output = calloc(data->pin_count + 1, sizeof(bool));
+
+   RN_Id *order     = calloc(data->node_count + 1, sizeof(RN_Id));
+   bool  *is_needed = calloc(data->node_count + 1, sizeof(bool)); // same index as order
+   int    count     = rn_graph_get_run_order(data, order);
+   bool   has_end   = false;
+   bool   is_ok     = true;
+
+   // go backwards from the end nodes to find all nodes they depend on
+   for (int i = count - 1; i >= 0; i--)
+   {
+      if (rn_run_is_end_node(&run, rn_graph_get_node(data, order[i])))
+      {
+         is_needed[i] = true;
+         has_end      = true;
+      }
+      if (!is_needed[i]) continue;
+
+      for (int j = 0; j < data->link_count; j++)
+      {
+         if (rn_pin_get_node_id(data, data->links[j].to_pin) != order[i]) continue;
+
+         RN_Id source_id = rn_pin_get_node_id(data, data->links[j].from_pin);
+         for (int k = 0; k < i; k++)
+         {
+            if (order[k] == source_id) is_needed[k] = true;
+         }
+      }
+   }
+
+   if (!has_end)
+   {
+      is_ok = rn_run_error(&run, "There is no node that can be run");
+   }
+
+   for (int i = 0; (i < count) && is_ok; i++)
+   {
+      if (is_needed[i])
+      {
+         is_ok = rn_run_node(&run, order[i]);
+      }
+   }
+
+   for (int i = 0; (i < run.value_count) && pool->free_value; i++)
+   {
+      pool->free_value(run.values[i]);
+   }
+   free(run.values);
+   free(run.outputs);
+   free(run.has_output);
+   free(order);
+   free(is_needed);
+   return is_ok;
+} // >>>
+
+const char * rn_graph_get_error(RN_GraphData *data, RN_Id *node_id) // <<<
+{
+   if (node_id)
+   {
+      *node_id = data->error_node_id;
+   }
+   return data->error_text;
+} // >>>
+
+void * rn_run_get_input(RN_Run *run, const char *name) // <<<
+{
+   RN_Id pin_id = rn_node_get_pin_id(run->data, run->node_id, name, RN_PIN_INPUT);
+   if (pin_id == RN_NO_ID)
+   {
+      rn_run_error(run, TextFormat("The action uses an input \"%s\" that doesn't exist", name ? name : ""));
+      return NULL;
+   }
+
+   RN_Pin *source = rn_graph_get_pin(run->data, rn_pin_get_source_id(run->data, pin_id));
+   return source ? run->outputs[source - run->data->pins] : NULL;
+} // >>>
+
+bool rn_run_set_output(RN_Run *run, const char *name, void *value) // <<<
+{
+   // remember the value first, so that it is also freed if something is wrong
+   bool is_known = (value == NULL);
+   for (int i = 0; i < run->value_count; i++)
+   {
+      if (run->values[i] == value) is_known = true;
+   }
+   if (!is_known)
+   {
+      run->values = realloc(run->values, sizeof(void *) * (run->value_count + 1));
+      run->values[run->value_count++] = value;
+   }
+
+   RN_Pin *p = rn_graph_get_pin(run->data, rn_node_get_pin_id(run->data, run->node_id, name, RN_PIN_OUTPUT));
+   if (!p)
+   {
+      return rn_run_error(run, TextFormat("The action uses an output \"%s\" that doesn't exist", name ? name : ""));
+   }
+
+   int pin_idx = p - run->data->pins;
+   run->outputs[pin_idx]    = value;
+   run->has_output[pin_idx] = true;
+   return true;
+} // >>>
+
+bool rn_run_get_bool(RN_Run *run, const char *name) // <<<
+{
+   return rn_param_get_bool(run->data, rn_run_get_param_id(run, name, RN_PARAM_BOOL));
+} // >>>
+
+float rn_run_get_number(RN_Run *run, const char *name) // <<<
+{
+   return rn_param_get_number(run->data, rn_run_get_param_id(run, name, RN_PARAM_NUMBER));
+} // >>>
+
+int rn_run_get_select(RN_Run *run, const char *name) // <<<
+{
+   int value = rn_param_get_select(run->data, rn_run_get_param_id(run, name, RN_PARAM_SELECT));
+   return (value < 0) ? 0 : value; // always a valid index, the run fails anyway
+} // >>>
+
+const char * rn_run_get_text(RN_Run *run, const char *name) // <<<
+{
+   const char *text = rn_param_get_text(run->data, rn_run_get_param_id(run, name, RN_PARAM_TEXT));
+   return text ? text : "";
+} // >>>
+
+void * rn_run_get_userdata(RN_Run *run) // <<<
+{
+   return run->type->userdata;
+} // >>>
+
+RN_Id rn_run_get_node_id(RN_Run *run) // <<<
+{
+   return run->node_id;
+} // >>>
+
+bool rn_run_error(RN_Run *run, const char *text) // <<<
+{
+   RN_GraphData *data = run->data;
+
+   // keep the first error, it is the reason for the others
+   if (data->error_text[0] == 0)
+   {
+      RN_Node *n = rn_graph_get_node(data, run->node_id);
+      data->error_node_id = run->node_id;
+      snprintf(data->error_text, RN_ERROR_MAX, "%s%s%s", (n && n->label) ? n->label : "", (n && n->label) ? ": " : "", text ? text : "Unknown error");
+   }
+   return false;
 } // >>>
 
 RN_Id rn_graph_add_node_from_type(RN_GraphData *data, RN_Pool *pool, RN_Id type_id) // <<<

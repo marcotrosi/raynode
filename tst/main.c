@@ -1,18 +1,120 @@
 #include "raylib.h"
 #include "raynode.h"
 
-#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// An ImageMagick command is passed from node to node <<<
+// a list of arguments and not one string, so file names can contain spaces
+typedef struct
+{
+   char **args;
+   int    count;
+} Command;
+
+static void command_add(Command *command, const char *arg)
+{
+   command->args = realloc(command->args, sizeof(char *) * (command->count + 1));
+   command->args[command->count++] = strdup(arg);
+}
+
+static Command * command_copy(const Command *command)
+{
+   Command *copy = calloc(1, sizeof(Command));
+   for (int i = 0; command && (i < command->count); i++)
+   {
+      command_add(copy, command->args[i]);
+   }
+   return copy;
+}
+
+static void command_free(void *value)
+{
+   Command *command = value;
+   for (int i = 0; i < command->count; i++)
+   {
+      free(command->args[i]);
+   }
+   free(command->args);
+   free(command);
+}
+
+static void command_print(const Command *command)
+{
+   printf("magick");
+   for (int i = 0; i < command->count; i++)
+   {
+      // quotes, so that it can be copied into a shell
+      printf(" '");
+      for (const char *c = command->args[i]; *c != 0; c++)
+      {
+         if (*c == '\'') printf("'\\''");
+         else            putchar(*c);
+      }
+      printf("'");
+   }
+   printf("\n");
+   fflush(stdout);
+}
+// >>>
+
+// Actions <<<
+static const char *formats[] = {"PNG", "JPEG", "WebP", "TIFF"};
+
+static bool load_action(RN_Run *run)
+{
+   const char *file = rn_run_get_text(run, "File");
+   if (file[0] == 0) return rn_run_error(run, "File is empty");
+
+   Command *result = command_copy(NULL);
+   command_add(result, file);
+   return rn_run_set_output(run, "Image", result);
+}
+
+static bool blur_action(RN_Run *run)
+{
+   Command *image = rn_run_get_input(run, "Image");
+   if (!image) return rn_run_error(run, "Image is not connected");
+
+   Command *result = command_copy(image);
+   command_add(result, "-blur");
+   command_add(result, TextFormat("0x%g", rn_run_get_number(run, "Radius")));
+   if (rn_run_get_bool(run, "Invert"))
+   {
+      command_add(result, "-negate");
+   }
+   return rn_run_set_output(run, "Image", result);
+}
+
+static bool save_action(RN_Run *run)
+{
+   Command    *image = rn_run_get_input(run, "Image");
+   const char *file  = rn_run_get_text(run, "File");
+   if (!image)       return rn_run_error(run, "Image is not connected");
+   if (file[0] == 0) return rn_run_error(run, "File is empty");
+
+   // end of the line, print the command but don't execute it
+   Command *result = command_copy(image);
+   command_add(result, TextFormat("%s:%s", formats[rn_run_get_select(run, "Format")], file));
+   command_print(result);
+   command_free(result);
+   return true;
+}
+// >>>
 
 static void add_types(RN_Pool *pool)
 {
-   static const char *formats[] = {"PNG", "JPEG", "WebP", "TIFF"};
    static const char *blends[]  = {"Normal", "Multiply", "Screen", "Overlay", "Difference"};
+
+   rn_pool_set_free_value(pool, command_free);
 
    RN_PinType mask = rn_pool_add_pin_type(pool, "mask", RN_PINK);
 
    RN_Id load = rn_pool_add_type(pool, "Load", "Load Image", "Input/Output");
    rn_type_add_pin         (pool, load, "Image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
    rn_type_add_param_text  (pool, load, "File", "input.png");
+   rn_type_set_action      (pool, load, load_action, NULL);
 
    RN_Id blur = rn_pool_add_type(pool, "Blur", NULL, "Filter");
    rn_type_add_pin         (pool, blur, "Image", RN_PIN_INPUT,  RN_PIN_IMAGE);
@@ -20,11 +122,13 @@ static void add_types(RN_Pool *pool)
    rn_type_add_param_number(pool, blur, "Radius", 5.0f, 0.0f, 100.0f, 1.0f);
    rn_type_add_param_bool  (pool, blur, "Invert", false);
    rn_type_add_pin         (pool, blur, "Mask",  RN_PIN_INPUT,  mask);
+   rn_type_set_action      (pool, blur, blur_action, NULL);
 
    RN_Id save = rn_pool_add_type(pool, "Save", "Save Image", "Input/Output");
    rn_type_add_pin         (pool, save, "Image", RN_PIN_INPUT,  RN_PIN_IMAGE);
    rn_type_add_param_text  (pool, save, "File", "output.png");
    rn_type_add_param_select(pool, save, "Format", formats, 4, 0);
+   rn_type_set_action      (pool, save, save_action, NULL);
 
    RN_Id text = rn_pool_add_type(pool, "Text", "Draw Text", "Draw");
    rn_type_add_pin         (pool, text, "Text",  RN_PIN_INPUT,  RN_PIN_TEXT);
@@ -99,7 +203,18 @@ int main(void)
    while(!WindowShouldClose())
    {
       rn_view_update(&dc, gd);
+
+      bool menu_open = (ui->state == RN_UI_MENU); // Enter adds a node there
       rn_ui_update(&dc, gd);
+
+      // Shift+Enter runs the graph, after the update so that a text field is confirmed first
+      bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+      bool enter = IsKeyPressed(KEY_ENTER)   || IsKeyPressed(KEY_KP_ENTER);
+      if (shift && enter && !menu_open && !rn_graph_run(gd, pool))
+      {
+         printf("Error in %s\n", rn_graph_get_error(gd, NULL));
+         fflush(stdout);
+      }
 
       // BeginMode2D works in real pixels, pan and zoom are in logical screen units
       float dpi = GetWindowScaleDPI().x;

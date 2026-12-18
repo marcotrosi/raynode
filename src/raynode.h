@@ -7,6 +7,7 @@
 #define RN_NO_ID 0
 #define RN_DRAG_THRESHOLD 4.0f // screen pixels, below that it is a click
 #define RN_DRAG_STEP      2.0f // screen pixels to change a number parameter by one step
+#define RN_ERROR_MAX      256  // bytes, max length of an error message including the end
 #define RN_TEXT_MAX       1024 // bytes, max length of an edited text including the end
 #define RN_DRAG_FINE      0.1f // speed factor while shift is down
 // >>>
@@ -235,6 +236,11 @@ typedef struct
    RN_Param param;    // only name, type and the default values are used
 } RN_TypeItem;
 
+typedef struct RN_Run RN_Run; // passed to the action of a node, gives access to its inputs, params and outputs
+
+typedef bool (*RN_Action)(RN_Run *run);      // returns false if it failed, see rn_run_error
+typedef void (*RN_FreeValue)(void *value);
+
 typedef struct
 {
    RN_Id        id;
@@ -243,6 +249,8 @@ typedef struct
    char        *category;   // group in the menu
    RN_TypeItem *items;      // pins and params in the order they are shown
    int          item_count;
+   RN_Action    action;     // what the node does, can be NULL
+   void        *userdata;   // for the action
 } RN_NodeType;
 
 typedef struct
@@ -252,6 +260,8 @@ typedef struct
 
    RN_CustomPinType *pin_types;
    int               pin_type_count;
+
+   RN_FreeValue      free_value; // for the values that actions set as outputs, can be NULL
 } RN_Pool;
 
 typedef struct
@@ -269,6 +279,10 @@ typedef struct
    int      link_count;
 
    RN_Id next_id;
+
+   // why the last run failed
+   RN_Id error_node_id;
+   char  error_text[RN_ERROR_MAX];
 } RN_GraphData;
 
 typedef struct
@@ -462,6 +476,26 @@ extern bool   rn_type_add_param_bool(RN_Pool *pool, RN_Id type_id, const char *n
 extern bool   rn_type_add_param_number(RN_Pool *pool, RN_Id type_id, const char *name, float value, float min, float max, float step);
 extern bool   rn_type_add_param_select(RN_Pool *pool, RN_Id type_id, const char *name, const char **items, int item_count, int value);
 extern bool   rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *name, const char *value);
+
+extern bool   rn_type_set_action(RN_Pool *pool, RN_Id type_id, RN_Action action, void *userdata);
+extern void   rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value);
+
+// runs all end nodes (nodes with an action but without outputs) and everything they depend on
+extern bool         rn_graph_run(RN_GraphData *data, RN_Pool *pool);
+extern const char * rn_graph_get_error(RN_GraphData *data, RN_Id *node_id); // why the last run failed, node_id can be NULL
+
+// only for actions, the graph must not be changed while it is running
+// an output can be linked to many inputs, so never change the value of an input, create a new one
+// outputs are freed after the run with the function from rn_pool_set_free_value
+extern void       * rn_run_get_input(RN_Run *run, const char *name); // NULL if it is not linked
+extern bool         rn_run_set_output(RN_Run *run, const char *name, void *value);
+extern bool         rn_run_get_bool(RN_Run *run, const char *name);
+extern float        rn_run_get_number(RN_Run *run, const char *name);
+extern int          rn_run_get_select(RN_Run *run, const char *name);
+extern const char * rn_run_get_text(RN_Run *run, const char *name);
+extern void       * rn_run_get_userdata(RN_Run *run);
+extern RN_Id        rn_run_get_node_id(RN_Run *run);
+extern bool         rn_run_error(RN_Run *run, const char *text); // always returns false, so that an action can return it
 
 extern RN_Id  rn_graph_add_node_from_type(RN_GraphData *data, RN_Pool *pool, RN_Id type_id);
 extern RN_Id  rn_graph_add_node(RN_GraphData *data, const char *type, const char *label);
