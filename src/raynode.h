@@ -7,6 +7,7 @@
 #define RN_NO_ID 0
 #define RN_DRAG_THRESHOLD 4.0f // screen pixels, below that it is a click
 #define RN_DRAG_STEP      2.0f // screen pixels to change a number parameter by one step
+#define RN_DRAG_FINE      0.1f // speed factor while shift is down
 // >>>
 
 // colors <<<
@@ -175,9 +176,11 @@ typedef struct
    RN_ParamType  type;
    int           node_id;      // owner
    bool          value_bool;   // RN_PARAM_BOOL
+   bool          default_bool;
    float         value_number; // RN_PARAM_NUMBER
+   float         default_number;
    float         min, max;
-   float         step;
+   float         step;         // if it is a whole number the value stays whole, also when dragging with shift
 } RN_Param;
 
 typedef struct
@@ -243,6 +246,7 @@ typedef struct
    RN_Id      param_hovered;
    RN_Id      param_clicked;
    float      param_start_value;     // number at the beginning of the drag
+   bool       param_drag_fine;       // shift was down in the last frame
 
 
 } RN_UIContext;
@@ -387,6 +391,7 @@ extern bool   rn_param_get_bool(RN_GraphData *data, RN_Id param_id);
 extern void   rn_param_set_bool(RN_GraphData *data, RN_Id param_id, bool value);
 extern float  rn_param_get_number(RN_GraphData *data, RN_Id param_id);
 extern void   rn_param_set_number(RN_GraphData *data, RN_Id param_id, float value);
+extern void   rn_param_reset(RN_GraphData *data, RN_Id param_id); // back to the value it was added with
 
 extern void   rn_node_set_pos(RN_GraphData *data, RN_Id n, Vector2 pos);
 extern void   rn_node_get_pos(RN_GraphData *data, RN_Id n, Vector2 *pos);

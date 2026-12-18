@@ -47,10 +47,11 @@ int main(void)
    (void)rn_node_add_pin(gd, types, "Text",   RN_PIN_INPUT, RN_PIN_TEXT);
    (void)rn_node_add_pin(gd, types, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
 
-   RN_Id mix   = rn_graph_add_node(gd, "Mix", "Mix"); rn_node_set_pos(gd, mix, (Vector2){400, 470});
+   RN_Id mix   = rn_graph_add_node(gd, "Mix", "Mix"); rn_node_set_pos(gd, mix, (Vector2){400, 460});
    (void)rn_node_add_pin(gd, mix, "Background Video", RN_PIN_INPUT,  RN_PIN_VIDEO);
    (void)rn_node_add_pin(gd, mix, "Combined Result",  RN_PIN_OUTPUT, RN_PIN_VIDEO);
    (void)rn_node_add_param_number(gd, mix, "Opacity", 0.5f, 0.0f, 1.0f, 0.01f);
+   (void)rn_node_add_param_number(gd, mix, "Pan", -30.0f, -100.0f, 100.0f, 1.0f);
    (void)rn_node_add_param_bool(gd, mix, "Mute", true);
 
    (void)rn_graph_add_link(gd, lout, bin);

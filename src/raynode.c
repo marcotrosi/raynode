@@ -10,6 +10,8 @@
 // defines <<<
 #define RN_TITLE_X_OPEN   8.0f
 #define RN_TITLE_X_CLOSED 30.0f
+#define RN_PARAM_ROUNDNESS  0.4f
+#define RN_PARAM_BAR_HEIGHT 2.0f
 // >>>
 
 // private structs <<<
@@ -92,8 +94,13 @@ static void            rn_pin_draw_label(RN_DrawContext *draw, RN_Pin *p, RN_Pin
 
 static float           rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param);
 static void            rn_param_calc_layout(RN_DrawContext *draw, RN_Param *param, RN_NodeLayout *node_layout, RN_ParamLayout *layout, int row);
+static bool            rn_param_is_whole(RN_Param *param);
+static int             rn_param_count_decimals(RN_Param *param);
 static const char *    rn_param_format_number(RN_Param *param, float value);
+static float           rn_param_calc_drag(RN_Param *param, float start_value, float distance, bool fine);
+static bool            rn_param_is_number(RN_GraphData *data, RN_Id param_id);
 static RN_Id           rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos);
+static Rectangle       rn_param_calc_bar(RN_Param *param, Rectangle value_rec);
 static void            rn_param_draw(RN_DrawContext *draw, RN_Param *param);
 
 static void            rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Link *link);
@@ -668,9 +675,14 @@ static void rn_pin_draw_label(RN_DrawContext *draw, RN_Pin *p, RN_PinLayout *lay
    rn_draw_text(draw, p->name, text_pos, draw->style->pin_label);
 } // >>>
 
-static const char * rn_param_format_number(RN_Param *param, float value) // <<<
+static bool rn_param_is_whole(RN_Param *param) // <<<
 {
-   // show as many decimals as the step needs
+   return fabsf(param->step - roundf(param->step)) < 0.0001f;
+} // >>>
+
+static int rn_param_count_decimals(RN_Param *param) // <<<
+{
+   // as many decimals as the step needs
    int   decimals = 0;
    float step     = param->step;
    while ((decimals < 4) && (fabsf(step - roundf(step)) > 0.001f))
@@ -678,7 +690,35 @@ static const char * rn_param_format_number(RN_Param *param, float value) // <<<
       step *= 10.0f;
       decimals++;
    }
+   return decimals;
+} // >>>
+
+static const char * rn_param_format_number(RN_Param *param, float value) // <<<
+{
+   int decimals = rn_param_count_decimals(param);
+
+   // one more if the value was changed in fine steps
+   float scaled = value * powf(10.0f, decimals);
+   if (!rn_param_is_whole(param) && (fabsf(scaled - roundf(scaled)) > 0.05f))
+   {
+      decimals++;
+   }
    return TextFormat("%.*f", decimals, value);
+} // >>>
+
+static float rn_param_calc_drag(RN_Param *param, float start_value, float distance, bool fine) // <<<
+{
+   float steps = distance / RN_DRAG_STEP;
+
+   if (!fine)
+   {
+      return start_value + (roundf(steps) * param->step);
+   }
+
+   // smaller increments, whole numbers stay whole and just change slower
+   float fine_step = param->step * RN_DRAG_FINE;
+   float increment = rn_param_is_whole(param) ? fmaxf(1.0f, roundf(fine_step)) : fine_step;
+   return start_value + (roundf((steps * fine_step) / increment) * increment);
 } // >>>
 
 static float rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param) // <<<
@@ -692,6 +732,10 @@ static float rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param) //
 
    // use the limits and not the value, otherwise the width changes while dragging
    float padding = draw->style->pin_radius * 2.0f;
+   if (!rn_param_is_whole(param))
+   {
+      padding += rn_measure_text(draw, "0"); // space for the decimal of fine steps
+   }
    float width   = fmaxf(rn_measure_text(draw, rn_param_format_number(param, param->min)),
                          rn_measure_text(draw, rn_param_format_number(param, param->max)));
    return Clamp(width + padding, min_width, min_width * 2.0f);
@@ -730,6 +774,37 @@ static RN_Id rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id nod
    return RN_NO_ID;
 } // >>>
 
+static bool rn_param_is_number(RN_GraphData *data, RN_Id param_id) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   return param && (param->type == RN_PARAM_NUMBER);
+} // >>>
+
+static Rectangle rn_param_calc_bar(RN_Param *param, Rectangle value_rec) // <<<
+{
+   // keep the bar out of the rounded corners
+   float radius = fminf(value_rec.width, value_rec.height) * RN_PARAM_ROUNDNESS * 0.5f;
+   float left   = value_rec.x + radius;
+   float width  = value_rec.width - (radius * 2.0f);
+   float value  = param->value_number;
+
+   Rectangle bar = { left, value_rec.y + value_rec.height - RN_PARAM_BAR_HEIGHT, 0.0f, RN_PARAM_BAR_HEIGHT };
+
+   if ((param->min < 0.0f) && (param->max > 0.0f))
+   {
+      // zero is in the middle, negative values go to the left and positive to the right
+      float half = width * 0.5f;
+      bar.width  = half * ((value < 0.0f) ? (value / param->min) : (value / param->max));
+      bar.x      = left + half - ((value < 0.0f) ? bar.width : 0.0f);
+   }
+   else if (param->max > param->min)
+   {
+      bar.width = width * ((value - param->min) / (param->max - param->min));
+   }
+
+   return bar;
+} // >>>
+
 static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
 {
    RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, param->id);
@@ -757,7 +832,11 @@ static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
    {
       rn_draw_text(draw, param->name, layout->label_pos, draw->style->pin_label);
    }
-   DrawRectangleRounded(rec, 0.4f, 6, color);
+   DrawRectangleRounded(rec, RN_PARAM_ROUNDNESS, 6, color);
+   if (param->type == RN_PARAM_NUMBER)
+   {
+      DrawRectangleRec(rn_param_calc_bar(param, rec), draw->style->param_value_on);
+   }
    rn_draw_text(draw, text, text_pos, draw->style->param_value_fg);
 } // >>>
 
@@ -879,10 +958,13 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    bool multi = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
    bool shift = IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT);
+   bool alt   = IsKeyDown(KEY_LEFT_ALT)     || IsKeyDown(KEY_RIGHT_ALT);
 
-   if (IsMouseButtonPressed(MOUSE_MIDDLE_BUTTON) || (shift && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)))
+   bool number_hovered = rn_param_is_number(data, draw->ui->param_hovered);
+
+   if (IsMouseButtonPressed(MOUSE_MIDDLE_BUTTON) || (shift && !number_hovered && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)))
    {
-      // pan works everywhere, also on top of nodes and pins
+      // pan works everywhere, also on top of nodes and pins, only number params use shift for fine steps
       draw->ui->state          = RN_UI_PAN;
       draw->ui->mouse_prev_pos = m_screen;
    }
@@ -905,6 +987,12 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
       {
          rn_graph_raise_node(data, draw->ui->node_hovered);
 
+         if (alt && number_hovered)
+         {
+            rn_param_reset(data, draw->ui->param_hovered);
+         }
+
+         draw->ui->param_drag_fine   = shift;
          draw->ui->param_clicked     = draw->ui->param_hovered;
          draw->ui->param_start_value = rn_param_get_number(data, draw->ui->param_hovered);
          draw->ui->mouse_press_pos   = m_screen;
@@ -1188,8 +1276,17 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    if ((param->type == RN_PARAM_NUMBER) && draw->ui->mouse_dragged)
    {
-      float steps = roundf((m.x - draw->ui->mouse_prev_pos.x) / RN_DRAG_STEP);
-      rn_param_set_number(data, param->id, draw->ui->param_start_value + (steps * param->step));
+      bool fine = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+      if (fine != draw->ui->param_drag_fine)
+      {
+         // continue from here with the other speed, so the value doesn't jump
+         draw->ui->param_drag_fine   = fine;
+         draw->ui->param_start_value = param->value_number;
+         draw->ui->mouse_prev_pos    = m;
+      }
+
+      float distance = m.x - draw->ui->mouse_prev_pos.x;
+      rn_param_set_number(data, param->id, rn_param_calc_drag(param, draw->ui->param_start_value, distance, fine));
    }
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
@@ -1530,7 +1627,8 @@ RN_Id rn_node_add_param_bool(RN_GraphData *data, RN_Id node_id, const char *name
       return RN_NO_ID;
    }
 
-   param->value_bool = value;
+   param->value_bool   = value;
+   param->default_bool = value;
    return param->id;
 } // >>>
 
@@ -1542,10 +1640,11 @@ RN_Id rn_node_add_param_number(RN_GraphData *data, RN_Id node_id, const char *na
       return RN_NO_ID;
    }
 
-   param->min          = min;
-   param->max          = max;
-   param->step         = (step > 0.0f) ? step : 1.0f;
-   param->value_number = Clamp(value, min, max);
+   param->min            = min;
+   param->max            = max;
+   param->step           = (step > 0.0f) ? step : 1.0f;
+   param->value_number   = Clamp(value, min, max);
+   param->default_number = param->value_number;
    return param->id;
 } // >>>
 
@@ -1577,6 +1676,18 @@ void rn_param_set_number(RN_GraphData *data, RN_Id param_id, float value) // <<<
    {
       param->value_number = Clamp(value, param->min, param->max);
    }
+} // >>>
+
+void rn_param_reset(RN_GraphData *data, RN_Id param_id) // <<<
+{
+   RN_Param *param = rn_graph_get_param(data, param_id);
+   if (!param)
+   {
+      return;
+   }
+
+   param->value_bool   = param->default_bool;
+   param->value_number = param->default_number;
 } // >>>
 
 RN_Id rn_graph_add_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
