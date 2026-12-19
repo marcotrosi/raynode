@@ -232,12 +232,6 @@ typedef struct
 
 typedef struct
 {
-   char  *name;
-   Color  color;
-} RN_CustomPinType;
-
-typedef struct
-{
    bool     is_param;
    RN_Pin   pin;      // only name, direction and type are used
    RN_Param param;    // only name, type and the default values are used
@@ -247,6 +241,13 @@ typedef struct RN_Run RN_Run; // passed to the action of a node, gives access to
 
 typedef bool (*RN_Action)(RN_Run *run);      // returns false if it failed, see rn_run_error
 typedef void (*RN_FreeValue)(void *value);
+
+typedef struct
+{
+   char         *name;
+   Color         color;
+   RN_FreeValue  free_value;
+} RN_CustomPinType;
 
 typedef struct
 {
@@ -283,7 +284,7 @@ typedef struct
    RN_CustomPinType *pin_types;
    int               pin_type_count;
 
-   RN_FreeValue      free_value; // for the values that actions set as outputs, can be NULL
+   RN_FreeValue      free_values[RN_PIN_CUSTOM]; // for the values that actions set as outputs, can be NULL, custom types have their own
 } RN_Pool;
 
 typedef struct
@@ -531,7 +532,7 @@ extern bool   rn_type_set_action(RN_Pool *pool, RN_Id type_id, RN_Action action,
 // the preview can read inputs and params like an action but can't start commands, an error is shown in gray in the display
 // to get the inputs the actions of the nodes before it are called after every change, so nodes with outputs have to be fast
 extern bool   rn_type_set_preview(RN_Pool *pool, RN_Id type_id, const char *display_name, RN_Action preview);
-extern void   rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value);
+extern void   rn_pool_set_free_value(RN_Pool *pool, RN_PinType type, RN_FreeValue free_value); // all outputs with the same pin type need the same kind of value
 
 // runs the end nodes (nodes with an action but without outputs) and everything they depend on
 // if there are selected end nodes in the view only those are used, view can be NULL

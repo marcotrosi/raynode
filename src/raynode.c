@@ -54,6 +54,12 @@ typedef struct
    int       in_order, out_order;
 } RN_ItemIterator;
 
+typedef struct
+{
+   void         *value;
+   RN_FreeValue  free_value;
+} RN_RunValue;
+
 struct RN_Run
 {
    RN_GraphData *data;
@@ -64,7 +70,7 @@ struct RN_Run
    void        **outputs;      // value for each pin, same index as in data->pins
    bool         *has_output;
 
-   void        **values;       // every value only once, a node can also pass on its input
+   RN_RunValue  *values;       // every value only once, a node can also pass on its input
    int           value_count;
 
    bool          is_preview;   // errors are not shown as an error of the graph
@@ -162,6 +168,7 @@ static Rectangle       rn_ui_get_select_rec(RN_DrawContext *draw);
 
 static RN_NodeType *   rn_pool_get_type(RN_Pool *pool, RN_Id type_id);
 static bool            rn_pool_has_pin_type(RN_Pool *pool, RN_PinType type);
+static RN_FreeValue    rn_pool_get_free_value(RN_Pool *pool, RN_PinType type);
 static RN_TypeItem *   rn_type_new_param(RN_Pool *pool, RN_Id type_id, const char *name, RN_ParamType type);
 static RN_TypeItem *   rn_type_new_item(RN_NodeType *type);
 static void            rn_type_free_item(RN_TypeItem *item);
@@ -603,6 +610,8 @@ static float rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *data, RN_Nod
 
 static void rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout) // <<<
 {
+   float title_height = draw->style->font_size * 1.5f; // 50% more than the font size
+
    n->width = rn_node_calc_width(draw, data, n);
 
    if(n->is_closed)
@@ -610,6 +619,7 @@ static void rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Nod
       float pin_spacing  = draw->style->pin_spacing_closed;
 
       n->height = (fmaxf(n->pin_in_count, n->pin_out_count) * ((draw->style->pin_radius * 2.0f) + pin_spacing)) + pin_spacing;
+      n->height = fmaxf(n->height, title_height); // the name has to fit, also with few or no pins
 
       layout->node_rec        = (Rectangle){n->x, n->y, n->width, n->height};
       layout->node_roundness  = draw->style->node_radius / (fminf(n->width, n->height) * 0.5f);
@@ -623,10 +633,10 @@ static void rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Nod
    }
    else
    {
-      float title_height = draw->style->font_size * 1.5f; // 50% more than the font size
-      float pin_spacing  = draw->style->pin_spacing_open;
+      float pin_spacing = draw->style->pin_spacing_open;
+      float body_height = (rn_node_count_rows(data, n) * (draw->style->font_size + pin_spacing)) + pin_spacing;
 
-      n->height = title_height + (rn_node_count_rows(data, n) * (draw->style->font_size + pin_spacing)) + pin_spacing;
+      n->height = title_height + fmaxf(body_height, draw->style->node_radius * 2.0f); // the round corners have to fit
 
       layout->node_rec        = (Rectangle){n->x, n->y, n->width, n->height};
       layout->node_roundness  = draw->style->node_radius / (fminf(n->width, n->height) * 0.5f);
@@ -834,10 +844,11 @@ static void rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin 
 
    if(n->is_closed)
    {
-      // Vertical Math: Title + Top Padding + (Index * Row Height) + Half Row for centering
-      float row_h = (draw->style->pin_radius*2.0f) + nl->pin_spacing;
+      // Vertical Math: Centering in the node + Top Padding + (Index * Row Height) + Half Row for centering
+      float row_h  = (draw->style->pin_radius*2.0f) + nl->pin_spacing;
+      float rows_h = (fmaxf(n->pin_in_count, n->pin_out_count) * row_h) + nl->pin_spacing;
 
-      float y_offset = nl->pin_spacing + (pin_idx * row_h) + draw->style->pin_radius;
+      float y_offset = ((nl->node_rec.height - rows_h) * 0.5f) + nl->pin_spacing + (pin_idx * row_h) + draw->style->pin_radius;
 
       // Horizontal Math: Left side for inputs, right side for outputs
       float x = (pin->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
@@ -2535,6 +2546,12 @@ static bool rn_pool_has_pin_type(RN_Pool *pool, RN_PinType type) // <<<
    return ((int)type >= RN_PIN_ANY) && ((int)type < RN_PIN_CUSTOM + pool->pin_type_count);
 } // >>>
 
+static RN_FreeValue rn_pool_get_free_value(RN_Pool *pool, RN_PinType type) // <<<
+{
+   if (!rn_pool_has_pin_type(pool, type)) return NULL;
+   return (type < RN_PIN_CUSTOM) ? pool->free_values[type] : pool->pin_types[type - RN_PIN_CUSTOM].free_value;
+} // >>>
+
 static RN_TypeItem * rn_type_new_item(RN_NodeType *type) // <<<
 {
    type->items = realloc(type->items, sizeof(RN_TypeItem) * (type->item_count + 1));
@@ -2597,9 +2614,9 @@ static void rn_run_init(RN_Run *run, RN_GraphData *data, RN_Pool *pool) // <<<
 
 static void rn_run_free(RN_Run *run) // <<<
 {
-   for (int i = 0; (i < run->value_count) && run->pool->free_value; i++)
+   for (int i = 0; i < run->value_count; i++)
    {
-      run->pool->free_value(run->values[i]);
+      if (run->values[i].free_value) run->values[i].free_value(run->values[i].value);
    }
    free(run->values);
    free(run->outputs);
@@ -3126,7 +3143,7 @@ RN_PinType rn_pool_add_pin_type(RN_Pool *pool, const char *name, Color color) //
    }
 
    pool->pin_types = realloc(pool->pin_types, sizeof(RN_CustomPinType) * (pool->pin_type_count + 1));
-   pool->pin_types[pool->pin_type_count] = (RN_CustomPinType){ rn_text_copy(name), color };
+   pool->pin_types[pool->pin_type_count] = (RN_CustomPinType){ rn_text_copy(name), color, NULL };
    return RN_PIN_CUSTOM + pool->pin_type_count++;
 } // >>>
 
@@ -3336,9 +3353,12 @@ bool rn_type_set_preview(RN_Pool *pool, RN_Id type_id, const char *display_name,
    return false;
 } // >>>
 
-void rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value) // <<<
+void rn_pool_set_free_value(RN_Pool *pool, RN_PinType type, RN_FreeValue free_value) // <<<
 {
-   pool->free_value = free_value;
+   if (!rn_pool_has_pin_type(pool, type)) return;
+
+   if (type < RN_PIN_CUSTOM) pool->free_values[type] = free_value;
+   else                      pool->pin_types[type - RN_PIN_CUSTOM].free_value = free_value;
 } // >>>
 
 bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
@@ -3608,28 +3628,48 @@ void * rn_run_get_input(RN_Run *run, const char *name) // <<<
 
 bool rn_run_set_output(RN_Run *run, const char *name, void *value) // <<<
 {
-   if (!run->outputs)
-   {
-      if (value && run->pool->free_value) run->pool->free_value(value);
-      return rn_run_error(run, "Outputs can't be set after a command");
-   }
-
-   // remember the value first, so that it is also freed if something is wrong
-   bool is_known = (value == NULL);
-   for (int i = 0; i < run->value_count; i++)
-   {
-      if (run->values[i] == value) is_known = true;
-   }
-   if (!is_known)
-   {
-      run->values = realloc(run->values, sizeof(void *) * (run->value_count + 1));
-      run->values[run->value_count++] = value;
-   }
-
    RN_Pin *p = rn_graph_get_pin(run->data, rn_node_get_pin_id(run->data, run->node_id, name, RN_PIN_OUTPUT));
    if (!p)
    {
+      // only a pin knows how to free the value, so use another output if all of them agree
+      RN_FreeValue free_value = NULL;
+      bool         is_unique  = true;
+      for (int i = 0; i < run->data->pin_count; i++)
+      {
+         RN_Pin *other = &run->data->pins[i];
+         if ((other->node_id != run->node_id) || (other->direction != RN_PIN_OUTPUT)) continue;
+
+         RN_FreeValue other_free_value = rn_pool_get_free_value(run->pool, other->type);
+         if (free_value && (other_free_value != free_value)) is_unique = false;
+         free_value = other_free_value;
+      }
+
+      // it can also be a value that is already known, e.g. an input
+      for (int i = 0; i < run->value_count; i++)
+      {
+         if (run->values[i].value == value) is_unique = false;
+      }
+      if (value && free_value && is_unique) free_value(value);
+
       return rn_run_error(run, TextFormat("The action uses an output \"%s\" that doesn't exist", name ? name : ""));
+   }
+
+   RN_FreeValue free_value = rn_pool_get_free_value(run->pool, p->type);
+   if (!run->outputs)
+   {
+      if (value && free_value) free_value(value);
+      return rn_run_error(run, "Outputs can't be set after a command");
+   }
+
+   bool is_known = (value == NULL);
+   for (int i = 0; i < run->value_count; i++)
+   {
+      if (run->values[i].value == value) is_known = true;
+   }
+   if (!is_known)
+   {
+      run->values = realloc(run->values, sizeof(RN_RunValue) * (run->value_count + 1));
+      run->values[run->value_count++] = (RN_RunValue){ value, free_value };
    }
 
    int pin_idx = p - run->data->pins;

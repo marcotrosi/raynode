@@ -1,17 +1,173 @@
+// Test program for raynode itself: nodes, layout, view, parameters, shortcuts, running and errors
+// The nodes only calculate with numbers and texts, so no other program has to be installed
+
+#include "app.h"
 #include "raylib.h"
 #include "raynode.h"
-#include "imagemagick.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-// types that only show what is possible, they can't be run
-static void add_test_types(RN_Pool *pool)
+// Values <<<
+// a link contains a pointer to a float or to a text, both are freed with free
+static bool set_number(RN_Run *run, const char *name, float number)
 {
-   static const char *blends[] = {"Normal", "Multiply", "Screen", "Overlay", "Difference"};
+   float *value = malloc(sizeof(float));
+   *value = number;
+   return rn_run_set_output(run, name, value);
+}
 
+static bool set_text(RN_Run *run, const char *name, const char *text)
+{
+   char *value = malloc(strlen(text) + 1);
+   strcpy(value, text);
+   return rn_run_set_output(run, name, value);
+}
+// >>>
+
+// Actions <<<
+static bool number_action(RN_Run *run)
+{
+   return set_number(run, "Number", rn_run_get_number(run, "Value"));
+}
+
+static bool math_action(RN_Run *run)
+{
+   float *a = rn_run_get_input(run, "A");
+   float *b = rn_run_get_input(run, "B");
+   if (!a) return rn_run_error(run, "A is not connected");
+   if (!b) return rn_run_error(run, "B is not connected");
+
+   switch (rn_run_get_select(run, "Operation"))
+   {
+      case 0:  return set_number(run, "Number", *a + *b);
+      case 1:  return set_number(run, "Number", *a - *b);
+      case 2:  return set_number(run, "Number", *a * *b);
+      default: return (*b == 0.0f) ? rn_run_error(run, "Division by zero") : set_number(run, "Number", *a / *b);
+   }
+}
+
+static bool text_action(RN_Run *run)
+{
+   return set_text(run, "Text", rn_run_get_text(run, "Value"));
+}
+
+static bool repeat_action(RN_Run *run)
+{
+   char  *text  = rn_run_get_input(run, "Text");
+   float *count = rn_run_get_input(run, "Count");
+   if (!text)  return rn_run_error(run, "Text is not connected");
+   if (!count) return rn_run_error(run, "Count is not connected");
+   if ((*count < 0.0f) || (*count > 100.0f)) return rn_run_error(run, "Count has to be between 0 and 100");
+
+   char *result = calloc((strlen(text) * (int)*count) + 1, 1);
+   for (int i = 0; i < (int)*count; i++)
+   {
+      strcat(result, text);
+   }
+   return rn_run_set_output(run, "Text", result);
+}
+
+// shown while the graph is edited, without a run
+static bool show_number_preview(RN_Run *run)
+{
+   float *number = rn_run_get_input(run, "Number");
+   return number ? rn_run_set_text(run, "Result", TextFormat("%g", *number)) : rn_run_error(run, "Number is not connected");
+}
+
+static bool show_text_preview(RN_Run *run)
+{
+   char *text = rn_run_get_input(run, "Text");
+   return text ? rn_run_set_text(run, "Result", text) : rn_run_error(run, "Text is not connected");
+}
+
+// shown after a run
+static bool picture_action(RN_Run *run)
+{
+   int cells = (int)rn_run_get_number(run, "Cells");
+   int size  = 240 / cells;
+   return rn_run_set_image(run, "Picture", GenImageChecked(size * cells, size * cells, size, size, RN_HONEY, RN_NAVY));
+}
+
+static bool wait_done(RN_Run *run, const RN_CommandResult *result, void *userdata)
+{
+   (void)userdata;
+   if (!result->is_ok) return rn_run_error(run, (result->error[0] != 0) ? result->error : "The command failed");
+   return rn_run_set_text(run, "Result", (const char *)result->output);
+}
+
+// starts a command in the background, to test running, cancelling and errors
+static bool wait_action(RN_Run *run)
+{
+   char        seconds[32];
+   const char *script = rn_run_get_bool(run, "Fail") ? "sleep \"$0\"; printf 'This error is on purpose' >&2; exit 1"
+                                                     : "sleep \"$0\"; printf 'Waited %s s' \"$0\"";
+   snprintf(seconds, sizeof(seconds), "%g", rn_run_get_number(run, "Seconds"));
+   return rn_run_start_command(run, (const char *[]){"sh", "-c", script, seconds}, 4, wait_done, NULL);
+}
+// >>>
+
+static void add_types(RN_Pool *pool)
+{
+   static const char *operations[] = {"Add", "Subtract", "Multiply", "Divide"};
+   static const char *blends[]     = {"Normal", "Multiply", "Screen", "Overlay", "Difference"};
+
+   rn_pool_set_free_value(pool, RN_PIN_NUMBER, free);
+   rn_pool_set_free_value(pool, RN_PIN_TEXT,   free);
+
+   // nodes that calculate something <<<
+   RN_Id number = rn_pool_add_type(pool, "Number", NULL, "Value");
+   rn_type_add_pin         (pool, number, "Number", RN_PIN_OUTPUT, RN_PIN_NUMBER);
+   rn_type_add_param_number(pool, number, "Value", 3.0f, -1000.0f, 1000.0f, 0.5f);
+   rn_type_set_action      (pool, number, number_action, NULL);
+
+   RN_Id math = rn_pool_add_type(pool, "Math", NULL, "Value");
+   rn_type_add_pin         (pool, math, "A",      RN_PIN_INPUT,  RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, math, "Number", RN_PIN_OUTPUT, RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, math, "B",      RN_PIN_INPUT,  RN_PIN_NUMBER);
+   rn_type_add_param_select(pool, math, "Operation", operations, 4, 0);
+   rn_type_set_action      (pool, math, math_action, NULL);
+
+   RN_Id text = rn_pool_add_type(pool, "Text", NULL, "Value");
+   rn_type_add_pin         (pool, text, "Text", RN_PIN_OUTPUT, RN_PIN_TEXT);
+   rn_type_add_param_text  (pool, text, "Value", "Hello ");
+   rn_type_set_action      (pool, text, text_action, NULL);
+
+   RN_Id repeat = rn_pool_add_type(pool, "Repeat", "Repeat Text", "Value");
+   rn_type_add_pin         (pool, repeat, "Text",  RN_PIN_INPUT,  RN_PIN_TEXT);
+   rn_type_add_pin         (pool, repeat, "Text",  RN_PIN_OUTPUT, RN_PIN_TEXT);
+   rn_type_add_pin         (pool, repeat, "Count", RN_PIN_INPUT,  RN_PIN_NUMBER);
+   rn_type_set_action      (pool, repeat, repeat_action, NULL);
+   // >>>
+
+   // nodes that show something <<<
+   RN_Id show_number = rn_pool_add_type(pool, "ShowNumber", "Show Number", "Show");
+   rn_type_add_pin          (pool, show_number, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
+   rn_type_add_display_text (pool, show_number, "Result", 140.0f, 1);
+   rn_type_set_preview      (pool, show_number, "Result", show_number_preview);
+
+   RN_Id show_text = rn_pool_add_type(pool, "ShowText", "Show Text", "Show");
+   rn_type_add_pin          (pool, show_text, "Text", RN_PIN_INPUT, RN_PIN_TEXT);
+   rn_type_add_display_text (pool, show_text, "Result", 200.0f, 4);
+   rn_type_set_preview      (pool, show_text, "Result", show_text_preview);
+
+   RN_Id picture = rn_pool_add_type(pool, "Picture", NULL, "Show");
+   rn_type_add_param_number (pool, picture, "Cells", 8.0f, 1.0f, 40.0f, 1.0f);
+   rn_type_add_display_image(pool, picture, "Picture", 160.0f, 6);
+   rn_type_set_action       (pool, picture, picture_action, NULL);
+
+   RN_Id wait = rn_pool_add_type(pool, "Wait", NULL, "Show");
+   rn_type_add_param_number (pool, wait, "Seconds", 3.0f, 0.0f, 60.0f, 0.5f);
+   rn_type_add_param_bool   (pool, wait, "Fail", false);
+   rn_type_add_display_text (pool, wait, "Result", 160.0f, 1);
+   rn_type_set_action       (pool, wait, wait_action, NULL);
+   // >>>
+
+   // nodes that can't do anything, only for the layout <<<
    RN_PinType mask = rn_pool_add_pin_type(pool, "mask", RN_PINK);
 
-   RN_Id types = rn_pool_add_type(pool, "Types", "Pin Types", "Test");
+   RN_Id types = rn_pool_add_type(pool, "Types", "Pin Types", "Layout");
    rn_type_add_pin         (pool, types, "Any",    RN_PIN_INPUT, RN_PIN_ANY);
    rn_type_add_pin         (pool, types, "Image",  RN_PIN_INPUT, RN_PIN_IMAGE);
    rn_type_add_pin         (pool, types, "Audio",  RN_PIN_INPUT, RN_PIN_AUDIO);
@@ -20,203 +176,49 @@ static void add_test_types(RN_Pool *pool)
    rn_type_add_pin         (pool, types, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
    rn_type_add_pin         (pool, types, "Mask",   RN_PIN_INPUT, mask);
 
-   RN_Id mix = rn_pool_add_type(pool, "Mix", NULL, "Test");
+   RN_Id mix = rn_pool_add_type(pool, "Mix", NULL, "Layout");
    rn_type_add_pin         (pool, mix, "Background Video", RN_PIN_INPUT,  RN_PIN_VIDEO);
    rn_type_add_pin         (pool, mix, "Combined Result",  RN_PIN_OUTPUT, RN_PIN_VIDEO);
    rn_type_add_param_number(pool, mix, "Opacity", 0.5f, 0.0f, 1.0f, 0.01f);
    rn_type_add_param_number(pool, mix, "Pan", -30.0f, -100.0f, 100.0f, 1.0f);
    rn_type_add_param_bool  (pool, mix, "Mute", true);
    rn_type_add_param_select(pool, mix, "Blend", blends, 5, 1);
-}
+   rn_type_add_param_text  (pool, mix, "Note", "a text that is too long for the box");
+   rn_type_add_pin         (pool, mix, "Mask", RN_PIN_INPUT, mask); // a pin below the parameters
 
-static RN_Id add_node(RN_GraphData *gd, RN_Pool *pool, const char *type, float x, float y)
-{
-   RN_Id node = rn_graph_add_node_from_type(gd, pool, rn_pool_get_type_id(pool, type));
-   rn_node_set_pos(gd, node, (Vector2){x, y});
-   return node;
-}
-
-static void link_nodes(RN_GraphData *gd, RN_Id from, const char *output, RN_Id to, const char *input)
-{
-   (void)rn_graph_add_link(gd, rn_node_get_pin_id(gd, from, output, RN_PIN_OUTPUT), rn_node_get_pin_id(gd, to, input, RN_PIN_INPUT));
+   (void)rn_pool_add_type(pool, "Empty", NULL, "Layout");
+   // >>>
 }
 
 static void add_example(RN_GraphData *gd, RN_Pool *pool)
 {
-   RN_Id logo      = add_node(gd, pool, "Load",       20,  60);
-   RN_Id rose      = add_node(gd, pool, "Load",       20, 260);
-   RN_Id blur      = add_node(gd, pool, "Blur",      230,  60);
-   RN_Id resize    = add_node(gd, pool, "Resize",    230, 260);
-   RN_Id composite = add_node(gd, pool, "Composite", 440,  60);
-   RN_Id text      = add_node(gd, pool, "Text",      670,  60);
-   RN_Id save      = add_node(gd, pool, "Save",      920,  60);
-   RN_Id view      = add_node(gd, pool, "View",      920, 310);
-   RN_Id info      = add_node(gd, pool, "Info",      920, 580);
+   RN_Id three       = app_add_node(gd, pool, "Number",      40,  60);
+   RN_Id two         = app_add_node(gd, pool, "Number",      40, 180);
+   RN_Id math        = app_add_node(gd, pool, "Math",       300,  60);
+   RN_Id show_number = app_add_node(gd, pool, "ShowNumber", 730,  60);
+   RN_Id text        = app_add_node(gd, pool, "Text",        40, 300);
+   RN_Id repeat      = app_add_node(gd, pool, "Repeat",     540, 300);
+   RN_Id show_text   = app_add_node(gd, pool, "ShowText",   730, 300);
+   (void)app_add_node(gd, pool, "Wait",    970,  60);
+   (void)app_add_node(gd, pool, "Picture", 970, 300);
+   (void)app_add_node(gd, pool, "Types",    40, 530);
+   (void)app_add_node(gd, pool, "Mix",     300, 530);
+   (void)app_add_node(gd, pool, "Empty",   700, 530);
 
-   rn_param_set_text  (gd, rn_node_get_param_id(gd, rose,   "File"),     "rose:"); // another test image
-   rn_param_set_number(gd, rn_node_get_param_id(gd, resize, "Percent"),  300.0f);
-   rn_param_set_text  (gd, rn_node_get_param_id(gd, text,   "Text"),     "Hello raynode");
-   rn_param_set_select(gd, rn_node_get_param_id(gd, text,   "Position"), 7);       // bottom
+   rn_param_set_number(gd, rn_node_get_param_id(gd, two, "Value"), 2.0f); // the other one keeps its default
 
-   link_nodes(gd, logo,      "Image", blur,      "Image");
-   link_nodes(gd, rose,      "Image", resize,    "Image");
-   link_nodes(gd, blur,      "Image", composite, "Background");
-   link_nodes(gd, resize,    "Image", composite, "Foreground");
-   link_nodes(gd, composite, "Image", text,      "Image");
-   link_nodes(gd, text,      "Image", save,      "Image");
-   link_nodes(gd, text,      "Image", view,      "Image");
-   link_nodes(gd, text,      "Image", info,      "Image");
-}
-
-static void set_file(char *file, const char *name)
-{
-   snprintf(file, 1024, "%s", name);
-   SetWindowTitle(TextFormat("RAYNODE DEMO - %s", GetFileName(file)));
-}
-
-// replaces the graph, it stays as it is if the file can't be loaded
-static bool open_graph(RN_GraphData **gd, RN_DrawContext *dc, const char *name, char *file, char *message)
-{
-   char          text[RN_ERROR_MAX];
-   RN_GraphData *loaded = rn_graph_load(dc->pool, dc->view, name, text);
-   if (!loaded)
-   {
-      snprintf(message, RN_ERROR_MAX, "%.60s: %.180s", GetFileName(name), text);
-      return false;
-   }
-
-   rn_ui_reset(dc->ui);
-   rn_graph_free(*gd);
-   *gd = loaded;
-
-   set_file(file, name);
-   snprintf(message, RN_ERROR_MAX, "%.180s", text[0] ? text : TextFormat("Opened %s", GetFileName(name)));
-   return true;
+   app_link_nodes(gd, three,  "Number", math,        "A");
+   app_link_nodes(gd, two,    "Number", math,        "B");
+   app_link_nodes(gd, math,   "Number", show_number, "Number");
+   app_link_nodes(gd, math,   "Number", repeat,      "Count");
+   app_link_nodes(gd, text,   "Text",   repeat,      "Text");
+   app_link_nodes(gd, repeat, "Text",   show_text,   "Text");
 }
 
 int main(int argc, char **argv)
 {
-   const int screenWidth  = 1200;
-   const int screenHeight = 800;
-   /* SetConfigFlags(FLAG_MSAA_4X_HINT); */
-   SetConfigFlags(FLAG_WINDOW_HIGHDPI);
-   InitWindow(screenWidth, screenHeight, "RAYNODE DEMO");
-   SetTargetFPS(30);
-   SetExitKey(KEY_NULL); // Escape closes dropdowns and text fields or cancels a run, not the window
-
-   // RayNode Setup
-   //--------------------------------------------------------------------------------------
-   RN_Pool        *pool = rn_pool_new();
-   RN_GraphData   *gd   = rn_graph_new();
-   RN_GraphView   *gv   = rn_view_new();
-   RN_UIContext   *ui   = rn_ui_new();
-   RN_Style       *st   = rn_style_new(RN_THEME_DARK_DARK);
-   RN_DrawContext  dc   = {st, gv, ui, pool};
-
-   im_pool_add_types(pool);
-   add_test_types(pool);
-
-   char file[1024]            = "";  // where Cmd+S saves
-   char message[RN_ERROR_MAX] = "";  // shown at the bottom for a few seconds
-   double message_time        = 0.0;
-
-   if ((argc > 1) && FileExists(argv[1]))
-   {
-      (void)open_graph(&gd, &dc, argv[1], file, message);
-   }
-   else
-   {
-      add_example(gd, pool);
-      if (argc > 1) set_file(file, argv[1]); // is created by the first Cmd+S
-   }
-   //--------------------------------------------------------------------------------------
-
-   while(!WindowShouldClose())
-   {
-      // a graph can be opened by dropping its file on the window
-      if (IsFileDropped())
-      {
-         FilePathList dropped = LoadDroppedFiles();
-         if (rn_graph_is_running(gd))
-         {
-            snprintf(message, sizeof(message), "Still running, press Esc to cancel first");
-         }
-         else if (dropped.count > 0)
-         {
-            (void)open_graph(&gd, &dc, dropped.paths[0], file, message);
-         }
-         UnloadDroppedFiles(dropped);
-         message_time = 0.0;
-      }
-
-      rn_view_update(&dc, gd);
-
-      bool menu_open = (ui->state == RN_UI_MENU); // Enter adds a node there
-      rn_ui_update(&dc, gd);
-
-      bool command = IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-      bool shift   = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-      bool enter   = IsKeyPressed(KEY_ENTER)   || IsKeyPressed(KEY_KP_ENTER);
-
-      // Cmd+S saves
-      if (command && IsKeyPressed(KEY_S))
-      {
-         rn_ui_confirm_edit(&dc, gd);
-
-         // never replace a file that the user didn't choose
-         for (int i = 1; file[0] == 0; i++)
-         {
-            const char *name = TextFormat("untitled-%d.graph", i);
-            if (!FileExists(name)) set_file(file, name);
-         }
-         bool ok = rn_graph_save(gd, gv, file);
-         snprintf(message, sizeof(message), ok ? "Saved %.200s" : "Can't save %.200s", file);
-         message_time = 0.0;
-      }
-
-      // Cmd+R or Shift+Enter runs the selected end nodes or all of them, after the update so that a text field is confirmed first
-      if (((command && IsKeyPressed(KEY_R)) || (shift && enter && !menu_open)) && !rn_graph_is_running(gd))
-      {
-         rn_ui_confirm_edit(&dc, gd);
-         if (!rn_graph_run(gd, pool, gv))
-         {
-            printf("Error in %s\n", rn_graph_get_error(gd, NULL));
-            fflush(stdout);
-         }
-      }
-
-      if ((message[0] != 0) && (message_time == 0.0))
-      {
-         message_time = GetTime();
-         printf("%s\n", message);
-         fflush(stdout);
-      }
-      if ((message[0] != 0) && (GetTime() - message_time > 5.0))
-      {
-         message[0] = 0;
-      }
-
-      // BeginMode2D works in real pixels, pan and zoom are in logical screen units
-      float dpi = GetWindowScaleDPI().x;
-
-      BeginDrawing();
-         ClearBackground(dc.style->world_bg);
-         BeginMode2D((Camera2D){.offset={gv->pan.x * dpi, gv->pan.y * dpi}, .zoom=gv->zoom * dpi});
-            rn_graph_draw(&dc, gd);
-            /* rn_view_draw (&dc, gd); */
-            rn_ui_draw   (&dc, gd);
-         EndMode2D();
-         DrawTextEx(st->font, message, (Vector2){10.0f, screenHeight - 24.0f}, st->font_size, st->font_spacing, st->pin_label);
-      EndDrawing();
-   }
-
-   rn_graph_free(gd);
-   rn_pool_free(pool);
-   rn_view_free(gv);
-   rn_ui_free(ui);
-   rn_style_free(st);
-
-   CloseWindow();
-
-   return 0;
+   App app = { "RAYNODE TEST", add_types, add_example };
+   return app_run(&app, argc, argv);
 }
+
+// vim: fdm=marker fmr=<<<,>>>

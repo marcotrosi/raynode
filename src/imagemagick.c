@@ -1,4 +1,5 @@
 #include "imagemagick.h"
+#include "command.h"
 #include "raynode.h"
 #include "raylib.h"
 
@@ -8,30 +9,13 @@
 #include <math.h>
 #include <string.h>
 
-// private structs <<<
 // An image in a link is the list of arguments that creates it, without the program name.
-// It is a list and not one string, so file names can contain spaces.
 //
 // ImageMagick keeps settings like -gravity for everything that follows,
 // so every node has to set what it needs and to reset it afterwards.
-typedef struct
-{
-   char **args;
-   int    arg_count;
-} IM_Command;
-// >>>
 
 // private prototypes <<<
-static IM_Command *    im_command_new(void);
-static IM_Command *    im_command_copy(const IM_Command *command);
-static void            im_command_free(void *value);
-static void            im_command_add(IM_Command *command, const char *arg);
-static void            im_command_add_option(IM_Command *command, const char *option, const char *value);
-static void            im_command_add_group(IM_Command *command, const IM_Command *group);
-static char *          im_command_to_text(const IM_Command *command);
-static bool            im_command_start(RN_Run *run, IM_Command *command, RN_CommandDone done, void *userdata);
-
-static IM_Command *    im_run_copy_input(RN_Run *run, const char *name);
+static CMD_Args *      im_run_copy_input(RN_Run *run, const char *name);
 static const char *    im_run_get_gravity(RN_Run *run);
 static const char *    im_run_get_offset(RN_Run *run);
 static bool            im_run_error(RN_Run *run, const RN_CommandResult *result);
@@ -63,125 +47,17 @@ enum { IM_RESIZE_PERCENT, IM_RESIZE_FIT, IM_RESIZE_FILL, IM_RESIZE_STRETCH };
 enum { IM_FLIP_HORIZONTAL, IM_FLIP_VERTICAL, IM_FLIP_BOTH };
 // >>>
 
-// commands <<<
-static IM_Command * im_command_new(void) // <<<
-{
-   return calloc(1, sizeof(IM_Command));
-} // >>>
-
-static IM_Command * im_command_copy(const IM_Command *command) // <<<
-{
-   IM_Command *copy = im_command_new();
-   for (int i = 0; i < command->arg_count; i++)
-   {
-      im_command_add(copy, command->args[i]);
-   }
-   return copy;
-} // >>>
-
-static void im_command_free(void *value) // <<<
-{
-   IM_Command *command = value;
-   for (int i = 0; i < command->arg_count; i++)
-   {
-      free(command->args[i]);
-   }
-   free(command->args);
-   free(command);
-} // >>>
-
-static void im_command_add(IM_Command *command, const char *arg) // <<<
-{
-   size_t size = strlen(arg) + 1;
-   command->args = realloc(command->args, sizeof(char *) * (command->arg_count + 1));
-   command->args[command->arg_count] = malloc(size);
-   memcpy(command->args[command->arg_count], arg, size);
-   command->arg_count++;
-} // >>>
-
-static void im_command_add_option(IM_Command *command, const char *option, const char *value) // <<<
-{
-   im_command_add(command, option);
-   im_command_add(command, value);
-} // >>>
-
-static void im_command_add_group(IM_Command *command, const IM_Command *group) // <<<
-{
-   // a second image, calculated on its own
-   im_command_add(command, "(");
-   for (int i = 0; i < group->arg_count; i++)
-   {
-      im_command_add(command, group->args[i]);
-   }
-   im_command_add(command, ")");
-} // >>>
-
-static char * im_command_to_text(const IM_Command *command) // <<<
-{
-   // as it is typed in a shell, with quotes where they are needed, has to be freed
-   static const char *program = "magick";
-   static const char *safe    = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:,+%@";
-
-   size_t size = strlen(program) + 1;
-   for (int i = 0; i < command->arg_count; i++)
-   {
-      size += (strlen(command->args[i]) * 4) + 3; // worst case: only quotes
-   }
-
-   char *text = malloc(size);
-   char *end  = text + strlen(program);
-   memcpy(text, program, strlen(program));
-
-   for (int i = 0; i < command->arg_count; i++)
-   {
-      const char *arg       = command->args[i];
-      bool        is_quoted = (arg[0] == 0) || (arg[strspn(arg, safe)] != 0);
-
-      *end++ = ' ';
-      if (is_quoted) *end++ = '\'';
-      for (const char *c = arg; *c != 0; c++)
-      {
-         if (*c == '\'')
-         {
-            memcpy(end, "'\\''", 4);
-            end += 4;
-         }
-         else *end++ = *c;
-      }
-      if (is_quoted) *end++ = '\'';
-   }
-   *end = 0;
-   return text;
-} // >>>
-
-static bool im_command_start(RN_Run *run, IM_Command *command, RN_CommandDone done, void *userdata) // <<<
-{
-   // runs in the background, done gets the result, the command is freed
-   const char **args = malloc(sizeof(char *) * (command->arg_count + 1));
-   args[0] = "magick";
-   for (int i = 0; i < command->arg_count; i++)
-   {
-      args[i + 1] = command->args[i];
-   }
-
-   bool is_ok = rn_run_start_command(run, args, command->arg_count + 1, done, userdata);
-   free(args);
-   im_command_free(command);
-   return is_ok;
-} // >>>
-// >>>
-
 // helpers for actions <<<
-static IM_Command * im_run_copy_input(RN_Run *run, const char *name) // <<<
+static CMD_Args * im_run_copy_input(RN_Run *run, const char *name) // <<<
 {
    // inputs must not be changed, so every node continues with a copy
-   IM_Command *input = rn_run_get_input(run, name);
+   CMD_Args *input = rn_run_get_input(run, name);
    if (!input)
    {
       rn_run_error(run, TextFormat("%s is not connected", name));
       return NULL;
    }
-   return im_command_copy(input);
+   return cmd_args_copy(input);
 } // >>>
 
 static const char * im_run_get_gravity(RN_Run *run) // <<<
@@ -265,15 +141,15 @@ static bool im_load_action(RN_Run *run) // <<<
    char  *arg  = malloc(size);
    snprintf(arg, size, "%s%s%s", is_option ? "./" : "", file, has_frames ? "[0]" : "");
 
-   IM_Command *command = im_command_new();
-   im_command_add(command, arg);
+   CMD_Args *command = cmd_args_new();
+   cmd_args_add(command, arg);
    free(arg);
    return rn_run_set_output(run, "Image", command);
 } // >>>
 
-static IM_Command * im_save_new_command(RN_Run *run, const char *suffix) // <<<
+static CMD_Args * im_save_new_command(RN_Run *run, const char *suffix) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return NULL;
 
    const char *file   = rn_run_get_text(run, "File");
@@ -281,21 +157,21 @@ static IM_Command * im_save_new_command(RN_Run *run, const char *suffix) // <<<
    if (file[0] == 0)
    {
       rn_run_error(run, "File is empty");
-      im_command_free(command);
+      cmd_args_free(command);
       return NULL;
    }
 
    if (format == IM_FORMAT_JPEG)
    {
       // can't store transparency, it would become black
-      im_command_add_option(command, "-background", "white");
-      im_command_add_option(command, "-alpha", "remove");
+      cmd_args_add_option(command, "-background", "white");
+      cmd_args_add_option(command, "-alpha", "remove");
    }
 
    size_t size = strlen(file) + strlen(suffix) + 16;
    char  *arg  = malloc(size);
    snprintf(arg, size, "%s:%s%s", im_formats[format], file, suffix);
-   im_command_add(command, arg);
+   cmd_args_add(command, arg);
    free(arg);
    return command;
 } // >>>
@@ -328,25 +204,25 @@ static bool im_save_done(RN_Run *run, const RN_CommandResult *result, void *user
 static bool im_save_action(RN_Run *run) // <<<
 {
    // the file gets its real name when it is complete, so a cancelled run doesn't leave a broken file
-   IM_Command *command = im_save_new_command(run, ".part");
+   CMD_Args *command = im_save_new_command(run, ".part");
    if (!command) return false;
 
    const char *file = rn_run_get_text(run, "File");
    size_t      size = strlen(file) + 1;
    char       *copy = malloc(size);
    memcpy(copy, file, size);
-   return im_command_start(run, command, im_save_done, copy);
+   return cmd_args_start(run, "magick", command, im_save_done, copy);
 } // >>>
 
 static bool im_save_preview(RN_Run *run) // <<<
 {
-   IM_Command *command = im_save_new_command(run, "");
+   CMD_Args *command = im_save_new_command(run, "");
    if (!command) return false;
 
-   char *text  = im_command_to_text(command);
+   char *text  = cmd_args_to_text(command, "magick");
    bool  is_ok = rn_run_set_text(run, "Command", text);
    free(text);
-   im_command_free(command);
+   cmd_args_free(command);
    return is_ok;
 } // >>>
 
@@ -362,15 +238,15 @@ static bool im_view_done(RN_Run *run, const RN_CommandResult *result, void *user
 
 static bool im_view_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
    // only the first frame, not bigger than needed and written to stdout instead of a file
-   im_command_add_option(command, "-delete", "1--1");
-   im_command_add_option(command, "-resize", "800x800>");
-   im_command_add_option(command, "-depth", "8");
-   im_command_add(command, "PNG:-");
-   return im_command_start(run, command, im_view_done, NULL);
+   cmd_args_add_option(command, "-delete", "1--1");
+   cmd_args_add_option(command, "-resize", "800x800>");
+   cmd_args_add_option(command, "-depth", "8");
+   cmd_args_add(command, "PNG:-");
+   return cmd_args_start(run, "magick", command, im_view_done, NULL);
 } // >>>
 
 static bool im_info_done(RN_Run *run, const RN_CommandResult *result, void *userdata) // <<<
@@ -382,41 +258,41 @@ static bool im_info_done(RN_Run *run, const RN_CommandResult *result, void *user
 
 static bool im_info_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
-   im_command_add_option(command, "-format", "Size: %w x %h\\nFormat: %m\\nColors: %[colorspace], %z bit\\nUnique colors: %k\\n");
-   im_command_add(command, "info:-");
-   return im_command_start(run, command, im_info_done, NULL);
+   cmd_args_add_option(command, "-format", "Size: %w x %h\\nFormat: %m\\nColors: %[colorspace], %z bit\\nUnique colors: %k\\n");
+   cmd_args_add(command, "info:-");
+   return cmd_args_start(run, "magick", command, im_info_done, NULL);
 } // >>>
 // >>>
 
 // actions: size <<<
 static bool im_resize_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
    const char *size = TextFormat("%gx%g", rn_run_get_number(run, "Width"), rn_run_get_number(run, "Height"));
    switch (rn_run_get_select(run, "Mode"))
    {
       case IM_RESIZE_PERCENT:
-         im_command_add_option(command, "-resize", TextFormat("%g%%", rn_run_get_number(run, "Percent")));
+         cmd_args_add_option(command, "-resize", TextFormat("%g%%", rn_run_get_number(run, "Percent")));
          break;
 
       case IM_RESIZE_FIT: // keeps the aspect ratio, not bigger than the size
-         im_command_add_option(command, "-resize", size);
+         cmd_args_add_option(command, "-resize", size);
          break;
 
       case IM_RESIZE_FILL: // keeps the aspect ratio, cuts off what is too much
-         im_command_add_option(command, "-resize", TextFormat("%s^", size));
-         im_command_add_option(command, "-gravity", "Center");
-         im_command_add_option(command, "-extent", size);
-         im_command_add(command, "+gravity");
+         cmd_args_add_option(command, "-resize", TextFormat("%s^", size));
+         cmd_args_add_option(command, "-gravity", "Center");
+         cmd_args_add_option(command, "-extent", size);
+         cmd_args_add(command, "+gravity");
          break;
 
       case IM_RESIZE_STRETCH:
-         im_command_add_option(command, "-resize", TextFormat("%s!", size));
+         cmd_args_add_option(command, "-resize", TextFormat("%s!", size));
          break;
    }
    return rn_run_set_output(run, "Image", command);
@@ -424,19 +300,19 @@ static bool im_resize_action(RN_Run *run) // <<<
 
 static bool im_crop_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
-   im_command_add_option(command, "-gravity", im_run_get_gravity(run));
-   im_command_add_option(command, "-crop", TextFormat("%gx%g%s", rn_run_get_number(run, "Width"), rn_run_get_number(run, "Height"), im_run_get_offset(run)));
-   im_command_add(command, "+repage"); // otherwise it remembers the old size and position
-   im_command_add(command, "+gravity");
+   cmd_args_add_option(command, "-gravity", im_run_get_gravity(run));
+   cmd_args_add_option(command, "-crop", TextFormat("%gx%g%s", rn_run_get_number(run, "Width"), rn_run_get_number(run, "Height"), im_run_get_offset(run)));
+   cmd_args_add(command, "+repage"); // otherwise it remembers the old size and position
+   cmd_args_add(command, "+gravity");
    return rn_run_set_output(run, "Image", command);
 } // >>>
 
 static bool im_rotate_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
    float       angle   = rn_run_get_number(run, "Angle");
@@ -447,15 +323,15 @@ static bool im_rotate_action(RN_Run *run) // <<<
    {
       if (is_rect)
       {
-         im_command_add_option(command, "-rotate", value);
+         cmd_args_add_option(command, "-rotate", value);
       }
       else
       {
          // the new corners are transparent
-         im_command_add_option(command, "-background", "none");
-         im_command_add_option(command, "-rotate", value);
-         im_command_add(command, "+repage");
-         im_command_add(command, "+background");
+         cmd_args_add_option(command, "-background", "none");
+         cmd_args_add_option(command, "-rotate", value);
+         cmd_args_add(command, "+repage");
+         cmd_args_add(command, "+background");
       }
    }
    return rn_run_set_output(run, "Image", command);
@@ -463,12 +339,12 @@ static bool im_rotate_action(RN_Run *run) // <<<
 
 static bool im_flip_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
    int mode = rn_run_get_select(run, "Direction");
-   if (mode != IM_FLIP_VERTICAL)   im_command_add(command, "-flop");
-   if (mode != IM_FLIP_HORIZONTAL) im_command_add(command, "-flip");
+   if (mode != IM_FLIP_VERTICAL)   cmd_args_add(command, "-flop");
+   if (mode != IM_FLIP_HORIZONTAL) cmd_args_add(command, "-flip");
    return rn_run_set_output(run, "Image", command);
 } // >>>
 // >>>
@@ -476,43 +352,43 @@ static bool im_flip_action(RN_Run *run) // <<<
 // actions: color <<<
 static bool im_brightness_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
-   im_command_add_option(command, "-channel", "RGB"); // not the transparency
-   im_command_add_option(command, "-brightness-contrast", TextFormat("%gx%g", rn_run_get_number(run, "Brightness"), rn_run_get_number(run, "Contrast")));
-   im_command_add(command, "+channel");
+   cmd_args_add_option(command, "-channel", "RGB"); // not the transparency
+   cmd_args_add_option(command, "-brightness-contrast", TextFormat("%gx%g", rn_run_get_number(run, "Brightness"), rn_run_get_number(run, "Contrast")));
+   cmd_args_add(command, "+channel");
    return rn_run_set_output(run, "Image", command);
 } // >>>
 
 static bool im_modulate_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
    // 100 is no change, the hue goes from 0 to 200 for a full turn
    float hue = 100.0f + (rn_run_get_number(run, "Hue") / 1.8f);
-   im_command_add_option(command, "-modulate", TextFormat("%g,%g,%g", rn_run_get_number(run, "Brightness"), rn_run_get_number(run, "Saturation"), hue));
+   cmd_args_add_option(command, "-modulate", TextFormat("%g,%g,%g", rn_run_get_number(run, "Brightness"), rn_run_get_number(run, "Saturation"), hue));
    return rn_run_set_output(run, "Image", command);
 } // >>>
 
 static bool im_grayscale_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
-   im_command_add_option(command, "-colorspace", "Gray");
+   cmd_args_add_option(command, "-colorspace", "Gray");
    return rn_run_set_output(run, "Image", command);
 } // >>>
 
 static bool im_invert_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
-   im_command_add_option(command, "-channel", "RGB"); // not the transparency
-   im_command_add(command, "-negate");
-   im_command_add(command, "+channel");
+   cmd_args_add_option(command, "-channel", "RGB"); // not the transparency
+   cmd_args_add(command, "-negate");
+   cmd_args_add(command, "+channel");
    return rn_run_set_output(run, "Image", command);
 } // >>>
 // >>>
@@ -520,19 +396,19 @@ static bool im_invert_action(RN_Run *run) // <<<
 // actions: filter <<<
 static bool im_blur_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
-   im_command_add_option(command, "-blur", TextFormat("0x%g", rn_run_get_number(run, "Radius")));
+   cmd_args_add_option(command, "-blur", TextFormat("0x%g", rn_run_get_number(run, "Radius")));
    return rn_run_set_output(run, "Image", command);
 } // >>>
 
 static bool im_sharpen_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
-   im_command_add_option(command, "-unsharp", TextFormat("0x%g+%g+0", rn_run_get_number(run, "Radius"), rn_run_get_number(run, "Amount")));
+   cmd_args_add_option(command, "-unsharp", TextFormat("0x%g+%g+0", rn_run_get_number(run, "Radius"), rn_run_get_number(run, "Amount")));
    return rn_run_set_output(run, "Image", command);
 } // >>>
 // >>>
@@ -540,13 +416,13 @@ static bool im_sharpen_action(RN_Run *run) // <<<
 // actions: combine and draw <<<
 static bool im_composite_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Background");
+   CMD_Args *command = im_run_copy_input(run, "Background");
    if (!command) return false;
 
-   IM_Command *foreground = im_run_copy_input(run, "Foreground");
+   CMD_Args *foreground = im_run_copy_input(run, "Foreground");
    if (!foreground)
    {
-      im_command_free(command);
+      cmd_args_free(command);
       return false;
    }
 
@@ -554,28 +430,30 @@ static bool im_composite_action(RN_Run *run) // <<<
    float opacity = rn_run_get_number(run, "Opacity");
    if (opacity < 100.0f)
    {
-      im_command_add_option(foreground, "-alpha", "set");
-      im_command_add_option(foreground, "-channel", "A");
-      im_command_add_option(foreground, "-evaluate", "multiply");
-      im_command_add(foreground, TextFormat("%g", opacity / 100.0f));
-      im_command_add(foreground, "+channel");
+      cmd_args_add_option(foreground, "-alpha", "set");
+      cmd_args_add_option(foreground, "-channel", "A");
+      cmd_args_add_option(foreground, "-evaluate", "multiply");
+      cmd_args_add(foreground, TextFormat("%g", opacity / 100.0f));
+      cmd_args_add(foreground, "+channel");
    }
 
-   im_command_add_option(command, "-colorspace", "sRGB"); // on a gray background everything would become gray
-   im_command_add_group(command, foreground);
-   im_command_add_option(command, "-gravity", im_run_get_gravity(run));
-   im_command_add_option(command, "-geometry", im_run_get_offset(run));
-   im_command_add_option(command, "-compose", im_blend_composes[blend]);
-   im_command_add(command, "-composite");
-   im_command_add(command, "+compose");
-   im_command_add(command, "+gravity");
-   im_command_free(foreground);
+   cmd_args_add_option(command, "-colorspace", "sRGB"); // on a gray background everything would become gray
+   cmd_args_add(command, "("); // a second image, calculated on its own
+   cmd_args_add_args(command, foreground);
+   cmd_args_add(command, ")");
+   cmd_args_add_option(command, "-gravity", im_run_get_gravity(run));
+   cmd_args_add_option(command, "-geometry", im_run_get_offset(run));
+   cmd_args_add_option(command, "-compose", im_blend_composes[blend]);
+   cmd_args_add(command, "-composite");
+   cmd_args_add(command, "+compose");
+   cmd_args_add(command, "+gravity");
+   cmd_args_free(foreground);
    return rn_run_set_output(run, "Image", command);
 } // >>>
 
 static bool im_text_action(RN_Run *run) // <<<
 {
-   IM_Command *command = im_run_copy_input(run, "Image");
+   CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return false;
 
    const char *text  = rn_run_get_text(run, "Text");
@@ -584,15 +462,15 @@ static bool im_text_action(RN_Run *run) // <<<
    if (text[0] != 0)
    {
       char *escaped = im_text_escape(text);
-      if (font[0]  != 0) im_command_add_option(command, "-font", font);
-      if (color[0] != 0) im_command_add_option(command, "-fill", color);
-      im_command_add_option(command, "-pointsize", TextFormat("%g", rn_run_get_number(run, "Size")));
-      im_command_add_option(command, "-gravity", im_run_get_gravity(run));
-      im_command_add_option(command, "-annotate", im_run_get_offset(run));
-      im_command_add(command, escaped);
-      im_command_add(command, "+gravity");
-      if (color[0] != 0) im_command_add(command, "+fill");
-      if (font[0]  != 0) im_command_add(command, "+font");
+      if (font[0]  != 0) cmd_args_add_option(command, "-font", font);
+      if (color[0] != 0) cmd_args_add_option(command, "-fill", color);
+      cmd_args_add_option(command, "-pointsize", TextFormat("%g", rn_run_get_number(run, "Size")));
+      cmd_args_add_option(command, "-gravity", im_run_get_gravity(run));
+      cmd_args_add_option(command, "-annotate", im_run_get_offset(run));
+      cmd_args_add(command, escaped);
+      cmd_args_add(command, "+gravity");
+      if (color[0] != 0) cmd_args_add(command, "+fill");
+      if (font[0]  != 0) cmd_args_add(command, "+font");
       free(escaped);
    }
    return rn_run_set_output(run, "Image", command);
@@ -620,7 +498,7 @@ static void im_type_add_position(RN_Pool *pool, RN_Id type_id, int position) // 
 
 void im_pool_add_types(RN_Pool *pool) // <<<
 {
-   rn_pool_set_free_value(pool, im_command_free);
+   rn_pool_set_free_value(pool, RN_PIN_IMAGE, cmd_args_free);
 
    // input/output <<<
    RN_Id load = rn_pool_add_type(pool, "Load", "Load Image", "Input/Output");
