@@ -10,4 +10,4 @@ cln:
 	rm -r out
 
 tst: dir
-	${CC} ${CFLAGS} /opt/homebrew/lib/libraylib.a -I/opt/homebrew/include -Isrc tst/main.c src/raynode.c -o out/test
+	${CC} ${CFLAGS} /opt/homebrew/lib/libraylib.a -I/opt/homebrew/include -Isrc tst/main.c src/raynode.c src/imagemagick.c -o out/test
