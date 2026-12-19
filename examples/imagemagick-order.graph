@@ -1,0 +1,48 @@
+raynode 1
+view 10 20 0.9
+
+node 1 "Load" 20 260
+   param "File" "logo:"
+
+node 2 "Blur" 250 60
+   param "Radius" 8
+
+node 3 "Text" 500 60
+   param "Text" "Hello raynode"
+   param "Size" 60
+   param "Color" "black"
+   param "Position" "Bottom"
+   param "X" 0
+   param "Y" 20
+
+node 4 "View" 760 60
+
+node 5 "Save" 1040 60
+   param "File" "out/blur-text.png"
+   param "Format" "PNG"
+
+node 6 "Text" 250 440
+   param "Text" "Hello raynode"
+   param "Size" 60
+   param "Color" "black"
+   param "Position" "Bottom"
+   param "X" 0
+   param "Y" 20
+
+node 7 "Blur" 500 440
+   param "Radius" 8
+
+node 8 "View" 760 440
+
+node 9 "Save" 1040 440
+   param "File" "out/text-blur.png"
+   param "Format" "PNG"
+
+link 1 "Image" 2 "Image"
+link 2 "Image" 3 "Image"
+link 3 "Image" 4 "Image"
+link 3 "Image" 5 "Image"
+link 1 "Image" 6 "Image"
+link 6 "Image" 7 "Image"
+link 7 "Image" 8 "Image"
+link 7 "Image" 9 "Image"
