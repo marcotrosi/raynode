@@ -27,6 +27,7 @@ extern char **environ;
 #define RN_PARAM_PADDING    6.0f
 #define RN_PARAM_ARROW_SIZE 6.0f
 #define RN_ERROR_WIDTH      220.0f
+#define RN_COPIED_TIME      1.0 // seconds
 #define RN_RUNNING_DELAY    0.3 // seconds, short runs don't show a message
 #define RN_MENU_WIDTH       200.0f
 #define RN_MENU_PADDING     6.0f
@@ -65,6 +66,9 @@ struct RN_Run
 
    void        **values;       // every value only once, a node can also pass on its input
    int           value_count;
+
+   bool          is_preview;   // errors are not shown as an error of the graph
+   char          error_text[RN_ERROR_MAX];
 };
 
 struct RN_Job
@@ -163,6 +167,10 @@ static RN_TypeItem *   rn_type_new_item(RN_NodeType *type);
 static void            rn_type_free_item(RN_TypeItem *item);
 
 static bool            rn_run_node(RN_Run *run, RN_Id node_id);
+static void            rn_run_init(RN_Run *run, RN_GraphData *data, RN_Pool *pool);
+static void            rn_run_free(RN_Run *run);
+static bool            rn_run_has_error(RN_Run *run);
+static void            rn_run_mark_sources(RN_Run *run, const RN_Id *order, bool *is_needed, int count);
 static RN_Job *        rn_graph_get_job(RN_GraphData *data, RN_Id node_id);
 static void            rn_graph_cancel_job(RN_GraphData *data, int job_idx);
 static bool            rn_graph_finish_job(RN_GraphData *data, int job_idx, RN_CommandResult result);
@@ -223,6 +231,7 @@ static void            rn_param_calc_layout(RN_DrawContext *draw, RN_Param *para
 static bool            rn_param_is_whole(RN_Param *param);
 static int             rn_param_count_decimals(RN_Param *param);
 static void            rn_param_free(RN_Param *param);
+static void            rn_param_clear_display(RN_Param *param);
 static bool            rn_param_is_display(RN_Param *param);
 static void            rn_param_draw_display(RN_DrawContext *draw, RN_Param *param, Rectangle rec);
 static const char *    rn_param_format_number(RN_Param *param, float value);
@@ -353,6 +362,7 @@ static RN_Id rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_
    l->id       = rn_next_id(data);
    l->from_pin = from_pin_id;
    l->to_pin   = to_pin_id;
+   data->change_count++;
 
    return l->id;
 } // >>>
@@ -368,6 +378,7 @@ void rn_graph_update_link(RN_GraphData *data, RN_Id link_id, RN_Id to_pin_id) //
    }
 
    link->to_pin = to_pin_id;
+   data->change_count++;
 } // >>>
 
 static Vector2 rn_view_get_pin_pos(RN_GraphView *view, RN_Id pin_id) // <<<
@@ -485,6 +496,7 @@ static RN_Param *rn_graph_new_param(RN_GraphData *data, RN_Id node_id, const cha
    param->name    = name;
    param->type    = type;
    param->node_id = node_id;
+   data->change_count++;
 
    return param;
 } // >>>
@@ -1012,9 +1024,13 @@ static RN_Id rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id nod
 
    for (int i = 0; i < data->param_count; i++)
    {
-      if ((data->params[i].node_id != node_id) || rn_param_is_display(&data->params[i])) continue;
+      RN_Param *param = &data->params[i];
+      if (param->node_id != node_id) continue;
 
-      RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, data->params[i].id);
+      // only displays with a text can be clicked, the others are part of the node
+      if (rn_param_is_display(param) && ((param->type != RN_PARAM_DISPLAY_TEXT) || (param->value_text[0] == 0))) continue;
+
+      RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, param->id);
       if (layout && CheckCollisionPointRec(pos, layout->value_rec))
       {
          return data->params[i].id;
@@ -1097,10 +1113,23 @@ static bool rn_param_is_display(RN_Param *param) // <<<
    return (param->type == RN_PARAM_DISPLAY_IMAGE) || (param->type == RN_PARAM_DISPLAY_TEXT);
 } // >>>
 
+static void rn_param_clear_display(RN_Param *param) // <<<
+{
+   if (param->value_text)      param->value_text[0] = 0;
+   if (param->image.data)      UnloadImage(param->image);
+   if (param->texture.id != 0) UnloadTexture(param->texture);
+   free(param->display_message);
+
+   param->image           = (Image){0};
+   param->texture         = (Texture2D){0};
+   param->display_message = NULL;
+} // >>>
+
 static void rn_param_free(RN_Param *param) // <<<
 {
    free(param->value_text);
    free(param->default_text);
+   free(param->display_message);
    if (param->image.data)       UnloadImage(param->image);
    if (param->texture.id != 0)  UnloadTexture(param->texture);
 } // >>>
@@ -1137,10 +1166,21 @@ static void rn_param_draw_display(RN_DrawContext *draw, RN_Param *param, Rectang
    else
    {
       // still empty
-      (void)rn_text_draw_wrapped(draw, param->name ? param->name : "", text_rec, Fade(draw->style->pin_label, 0.4f), false);
+      const char *text = param->display_message ? param->display_message : param->name;
+      (void)rn_text_draw_wrapped(draw, text ? text : "", text_rec, Fade(draw->style->pin_label, param->display_message ? 0.6f : 0.4f), false);
    }
 
    DrawRectangleLinesEx(rec, 1.0f, draw->style->node_border);
+
+   if ((draw->ui->param_copied == param->id) && (GetTime() - draw->ui->param_copied_time < RN_COPIED_TIME))
+   {
+      // label in the lower right corner
+      float     width = rn_measure_text(draw, "Copied") + (RN_PARAM_PADDING * 2.0f);
+      Rectangle label = { rec.x + rec.width - width, rec.y + rec.height - draw->style->font_size - RN_PARAM_PADDING, width, draw->style->font_size + RN_PARAM_PADDING };
+      DrawRectangleRec(label, draw->style->param_value_on);
+      DrawRectangleLinesEx(rec, 1.0f, draw->style->param_value_on);
+      rn_draw_text(draw, "Copied", (Vector2){label.x + RN_PARAM_PADDING, label.y + (RN_PARAM_PADDING * 0.5f)}, draw->style->param_value_fg);
+   }
 } // >>>
 
 static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
@@ -1350,6 +1390,13 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    bool number_hovered = rn_param_is_number(data, draw->ui->param_hovered);
 
+   // ctrl selects nodes, also on top of a text display
+   RN_Param *hovered = rn_graph_get_param(data, draw->ui->param_hovered);
+   if (hovered && multi && rn_param_is_display(hovered))
+   {
+      draw->ui->param_hovered = RN_NO_ID;
+   }
+
    if (IsMouseButtonPressed(MOUSE_MIDDLE_BUTTON) || (shift && !number_hovered && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)))
    {
       // pan works everywhere, also on top of nodes and pins, only number params use shift for fine steps
@@ -1376,7 +1423,7 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
          rn_graph_raise_node(data, draw->ui->node_hovered);
 
          RN_ParamType type  = rn_graph_get_param(data, draw->ui->param_hovered)->type;
-         bool         reset = alt && (type != RN_PARAM_BOOL);
+         bool         reset = alt && (type != RN_PARAM_BOOL) && (type != RN_PARAM_DISPLAY_TEXT);
 
          draw->ui->node_last_clicked = RN_NO_ID;
 
@@ -1674,6 +1721,23 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
    {
       draw->ui->mouse_dragged  = true;
       draw->ui->mouse_prev_pos = m; // count from here, so the value doesn't jump
+
+      if (rn_param_is_display(param))
+      {
+         // there is nothing to drag in a display, so move the node
+         draw->ui->node_was_selected = rn_view_node_is_selected(draw->view, param->node_id);
+         if (!draw->ui->node_was_selected)
+         {
+            rn_view_select_node(draw->view, param->node_id, false);
+         }
+         draw->ui->mouse_press_multi = false;
+         draw->ui->mouse_prev_pos    = draw->ui->mouse_press_pos;
+         draw->ui->node_clicked      = param->node_id;
+         draw->ui->param_clicked     = RN_NO_ID;
+         draw->ui->state             = RN_UI_MOVE;
+         rn_ui_update_move(draw, data);
+         return;
+      }
    }
 
    if ((param->type == RN_PARAM_NUMBER) && draw->ui->mouse_dragged)
@@ -1698,6 +1762,13 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
       if ((param->type == RN_PARAM_BOOL) && layout && CheckCollisionPointRec(rn_view_screen_to_world(draw->view, m), layout->value_rec))
       {
          rn_param_set_bool(data, param->id, !param->value_bool);
+      }
+
+      if (param->type == RN_PARAM_DISPLAY_TEXT)
+      {
+         SetClipboardText(param->value_text);
+         draw->ui->param_copied      = param->id;
+         draw->ui->param_copied_time = GetTime();
       }
 
       if (!draw->ui->mouse_dragged && ((param->type == RN_PARAM_NUMBER) || (param->type == RN_PARAM_TEXT)))
@@ -2415,14 +2486,23 @@ static float rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectan
          end    = next;
       }
 
+      // the character at the end of the line is not needed anymore
+      int  next_start = ((text[end] == '\n') || (text[end] == ' ')) ? end + 1 : end;
+      bool is_cut     = (text[next_start] != 0) && (height + line_h + draw->style->font_size > rec.height);
+
       if (!measure_only)
       {
+         if (is_cut)
+         {
+            // show that there is more
+            float dots = rn_measure_text(draw, "...") + draw->style->font_spacing;
+            while ((end > start) && (rn_text_measure_range(draw, text, start, end) + dots > rec.width)) end = rn_text_prev(text, end);
+            rn_draw_text(draw, "...", (Vector2){rec.x + rn_text_measure_range(draw, text, start, end), rec.y + height}, color);
+         }
          rn_text_draw_range(draw, text, start, end, (Vector2){rec.x, rec.y + height}, color);
       }
       height += line_h;
-
-      // the character at the end of the line is not needed anymore
-      start = ((text[end] == '\n') || (text[end] == ' ')) ? end + 1 : end;
+      start   = next_start;
    }
    return height;
 } // >>>
@@ -2506,6 +2586,53 @@ static bool rn_run_is_end_node(RN_Run *run, RN_Node *n) // <<<
    return type && type->action && (n->pin_out_count == 0);
 } // >>>
 
+static void rn_run_init(RN_Run *run, RN_GraphData *data, RN_Pool *pool) // <<<
+{
+   memset(run, 0, sizeof(*run));
+   run->data       = data;
+   run->pool       = pool;
+   run->outputs    = calloc(data->pin_count + 1, sizeof(void *));
+   run->has_output = calloc(data->pin_count + 1, sizeof(bool));
+} // >>>
+
+static void rn_run_free(RN_Run *run) // <<<
+{
+   for (int i = 0; (i < run->value_count) && run->pool->free_value; i++)
+   {
+      run->pool->free_value(run->values[i]);
+   }
+   free(run->values);
+   free(run->outputs);
+   free(run->has_output);
+} // >>>
+
+static bool rn_run_has_error(RN_Run *run) // <<<
+{
+   return (run->is_preview ? run->error_text[0] : run->data->error_text[0]) != 0;
+} // >>>
+
+static void rn_run_mark_sources(RN_Run *run, const RN_Id *order, bool *is_needed, int count) // <<<
+{
+   // go backwards to find all nodes that the needed ones depend on, is_needed has the same index as order
+   RN_GraphData *data = run->data;
+
+   for (int i = count - 1; i >= 0; i--)
+   {
+      if (!is_needed[i]) continue;
+
+      for (int j = 0; j < data->link_count; j++)
+      {
+         if (rn_pin_get_node_id(data, data->links[j].to_pin) != order[i]) continue;
+
+         RN_Id source_id = rn_pin_get_node_id(data, data->links[j].from_pin);
+         for (int k = 0; k < i; k++)
+         {
+            if (order[k] == source_id) is_needed[k] = true;
+         }
+      }
+   }
+} // >>>
+
 static bool rn_run_node(RN_Run *run, RN_Id node_id) // <<<
 {
    RN_GraphData *data = run->data;
@@ -2534,7 +2661,7 @@ static bool rn_run_node(RN_Run *run, RN_Id node_id) // <<<
       }
    }
 
-   return data->error_text[0] == 0; // also fails if a wrong name was used
+   return !rn_run_has_error(run); // also fails if a wrong name was used
 } // >>>
 
 static RN_Id rn_run_get_param_id(RN_Run *run, const char *name, RN_ParamType type) // <<<
@@ -3193,6 +3320,22 @@ bool rn_type_set_action(RN_Pool *pool, RN_Id type_id, RN_Action action, void *us
    return true;
 } // >>>
 
+bool rn_type_set_preview(RN_Pool *pool, RN_Id type_id, const char *display_name, RN_Action preview) // <<<
+{
+   RN_NodeType *type = rn_pool_get_type(pool, type_id);
+   for (int i = 0; type && display_name && (i < type->item_count); i++)
+   {
+      RN_TypeItem *item = &type->items[i];
+      if (item->is_param && rn_param_is_display(&item->param) && (strcmp(item->param.name, display_name) == 0))
+      {
+         type->preview      = preview;
+         type->preview_name = item->param.name;
+         return true;
+      }
+   }
+   return false;
+} // >>>
+
 void rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value) // <<<
 {
    pool->free_value = free_value;
@@ -3209,11 +3352,8 @@ bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
    data->error_text[0]  = 0;
    data->run_start_time = GetTime();
 
-   RN_Run run     = {0};
-   run.data       = data;
-   run.pool       = pool;
-   run.outputs    = calloc(data->pin_count + 1, sizeof(void *));
-   run.has_output = calloc(data->pin_count + 1, sizeof(bool));
+   RN_Run run;
+   rn_run_init(&run, data, pool);
 
    RN_Id *order     = calloc(data->node_count + 1, sizeof(RN_Id));
    bool  *is_needed = calloc(data->node_count + 1, sizeof(bool)); // same index as order
@@ -3228,27 +3368,15 @@ bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
       if (n && rn_run_is_end_node(&run, n)) only_selected = true;
    }
 
-   // go backwards from the end nodes to find all nodes they depend on
-   for (int i = count - 1; i >= 0; i--)
+   for (int i = 0; i < count; i++)
    {
       if (rn_run_is_end_node(&run, rn_graph_get_node(data, order[i])) && (!only_selected || rn_view_node_is_selected(view, order[i])))
       {
          is_needed[i] = true;
          has_end      = true;
       }
-      if (!is_needed[i]) continue;
-
-      for (int j = 0; j < data->link_count; j++)
-      {
-         if (rn_pin_get_node_id(data, data->links[j].to_pin) != order[i]) continue;
-
-         RN_Id source_id = rn_pin_get_node_id(data, data->links[j].from_pin);
-         for (int k = 0; k < i; k++)
-         {
-            if (order[k] == source_id) is_needed[k] = true;
-         }
-      }
    }
+   rn_run_mark_sources(&run, order, is_needed, count);
 
    if (!has_end)
    {
@@ -3263,13 +3391,7 @@ bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
       }
    }
 
-   for (int i = 0; (i < run.value_count) && pool->free_value; i++)
-   {
-      pool->free_value(run.values[i]);
-   }
-   free(run.values);
-   free(run.outputs);
-   free(run.has_output);
+   rn_run_free(&run);
    free(order);
    free(is_needed);
 
@@ -3281,6 +3403,97 @@ bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
 
    rn_graph_update_run(data);
    return data->error_text[0] == 0;
+} // >>>
+
+void rn_graph_update_previews(RN_GraphData *data, RN_Pool *pool) // <<<
+{
+   if (!pool || (data->preview_change_count == data->change_count))
+   {
+      return;
+   }
+   data->preview_change_count = data->change_count;
+
+   RN_Run run;
+   rn_run_init(&run, data, pool);
+   run.is_preview = true;
+
+   // all with the same index, an error is passed on to the nodes that depend on the one that failed
+   RN_Id  *order                        = calloc(data->node_count + 1, sizeof(RN_Id));
+   bool   *is_needed                    = calloc(data->node_count + 1, sizeof(bool));
+   RN_Id  *error_node_ids               = calloc(data->node_count + 1, sizeof(RN_Id));
+   char  (*error_texts)[RN_ERROR_MAX]   = calloc(data->node_count + 1, RN_ERROR_MAX);
+   int     count                        = rn_graph_get_run_order(data, order);
+
+   for (int i = 0; i < count; i++)
+   {
+      RN_NodeType *type = rn_pool_get_type(pool, rn_pool_get_type_id(pool, rn_graph_get_node(data, order[i])->type));
+      is_needed[i]      = type && type->preview;
+   }
+   rn_run_mark_sources(&run, order, is_needed, count);
+
+   for (int i = 0; i < count; i++)
+   {
+      if (!is_needed[i]) continue;
+
+      RN_Node *n = rn_graph_get_node(data, order[i]);
+
+      for (int j = 0; (j < data->link_count) && (error_texts[i][0] == 0); j++)
+      {
+         if (rn_pin_get_node_id(data, data->links[j].to_pin) != n->id) continue;
+
+         RN_Id source_id = rn_pin_get_node_id(data, data->links[j].from_pin);
+         for (int k = 0; k < i; k++)
+         {
+            if ((order[k] == source_id) && (error_texts[k][0] != 0))
+            {
+               error_node_ids[i] = error_node_ids[k];
+               strcpy(error_texts[i], error_texts[k]);
+            }
+         }
+      }
+
+      run.node_id       = n->id;
+      run.type          = rn_pool_get_type(pool, rn_pool_get_type_id(pool, n->type));
+      run.error_text[0] = 0;
+
+      // actions of end nodes are never called here, they do the real work
+      bool is_ok = (error_texts[i][0] == 0);
+      if (is_ok && (n->pin_out_count > 0))
+      {
+         is_ok = rn_run_node(&run, n->id);
+      }
+
+      RN_Param *param = (run.type && run.type->preview) ? rn_graph_get_param(data, rn_node_get_param_id(data, n->id, run.type->preview_name)) : NULL;
+      if (param)
+      {
+         rn_param_clear_display(param);
+         if (is_ok && !run.type->preview(&run))
+         {
+            rn_run_error(&run, "The preview failed"); // only used if the preview didn't set an error
+         }
+      }
+
+      if (run.error_text[0] != 0)
+      {
+         error_node_ids[i] = n->id;
+         strcpy(error_texts[i], run.error_text);
+      }
+
+      if (param && (error_texts[i][0] != 0))
+      {
+         // name the node if it is another one
+         RN_Node *error_node    = rn_graph_get_node(data, error_node_ids[i]);
+         bool     show_label    = (error_node != n) && error_node->label;
+         rn_param_clear_display(param);
+         param->display_message = rn_text_copy(TextFormat("%s%s%s", show_label ? error_node->label : "", show_label ? ": " : "", error_texts[i]));
+      }
+   }
+
+   rn_run_free(&run);
+   free(order);
+   free(is_needed);
+   free(error_node_ids);
+   free(error_texts);
 } // >>>
 
 bool rn_graph_is_running(RN_GraphData *data) // <<<
@@ -3338,10 +3551,10 @@ bool rn_run_start_command(RN_Run *run, const char **args, int arg_count, RN_Comm
    RN_Node      *n    = rn_graph_get_node(data, run->node_id);
 
    // run->outputs is only there while the actions are called
-   if (!run->outputs || !n || (n->pin_out_count > 0) || !args || (arg_count <= 0))
+   if (!run->outputs || run->is_preview || !n || (n->pin_out_count > 0) || !args || (arg_count <= 0))
    {
       // set the error first, done could set another one
-      rn_run_error(run, "Only actions of nodes without outputs can start a command");
+      rn_run_error(run, run->is_preview ? "A preview can't start a command" : "Only actions of nodes without outputs can start a command");
       if (done)
       {
          (void)done(run, &(RN_CommandResult){ .is_cancelled = true, .output = (const unsigned char *)"", .error = "" }, userdata);
@@ -3474,6 +3687,15 @@ RN_Id rn_run_get_node_id(RN_Run *run) // <<<
 bool rn_run_error(RN_Run *run, const char *text) // <<<
 {
    RN_GraphData *data = run->data;
+
+   if (run->is_preview)
+   {
+      if (run->error_text[0] == 0)
+      {
+         snprintf(run->error_text, RN_ERROR_MAX, "%s", text ? text : "Unknown error");
+      }
+      return false;
+   }
 
    // keep the first error, it is the reason for the others
    if (data->error_text[0] == 0)
@@ -3979,6 +4201,7 @@ RN_Id rn_graph_add_node(RN_GraphData *data, const char *type, const char *label)
 
    memset(n, 0, sizeof(*n));
    n->id     = rn_next_id(data);
+   data->change_count++;
    n->type   = type;
    n->label  = label;
 
@@ -4005,6 +4228,7 @@ RN_Id rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *name, RN_Pi
 
    memset(p, 0, sizeof(*p));
    p->id        = rn_next_id(data);
+   data->change_count++;
    p->name      = name;
    p->direction = dir;
    p->type      = type;
@@ -4121,9 +4345,10 @@ bool rn_param_get_bool(RN_GraphData *data, RN_Id param_id) // <<<
 void rn_param_set_bool(RN_GraphData *data, RN_Id param_id, bool value) // <<<
 {
    RN_Param *param = rn_graph_get_param(data, param_id);
-   if (param && (param->type == RN_PARAM_BOOL))
+   if (param && (param->type == RN_PARAM_BOOL) && (param->value_bool != value))
    {
       param->value_bool = value;
+      data->change_count++;
    }
 } // >>>
 
@@ -4136,9 +4361,10 @@ float rn_param_get_number(RN_GraphData *data, RN_Id param_id) // <<<
 void rn_param_set_number(RN_GraphData *data, RN_Id param_id, float value) // <<<
 {
    RN_Param *param = rn_graph_get_param(data, param_id);
-   if (param && (param->type == RN_PARAM_NUMBER))
+   if (param && (param->type == RN_PARAM_NUMBER) && (param->value_number != Clamp(value, param->min, param->max)))
    {
       param->value_number = Clamp(value, param->min, param->max);
+      data->change_count++;
    }
 } // >>>
 
@@ -4151,9 +4377,10 @@ int rn_param_get_select(RN_GraphData *data, RN_Id param_id) // <<<
 void rn_param_set_select(RN_GraphData *data, RN_Id param_id, int value) // <<<
 {
    RN_Param *param = rn_graph_get_param(data, param_id);
-   if (param && (param->type == RN_PARAM_SELECT) && (value >= 0) && (value < param->item_count))
+   if (param && (param->type == RN_PARAM_SELECT) && (value >= 0) && (value < param->item_count) && (param->value_select != value))
    {
       param->value_select = value;
+      data->change_count++;
    }
 } // >>>
 
@@ -4174,6 +4401,9 @@ void rn_param_set_text(RN_GraphData *data, RN_Id param_id, const char *value) //
    char *copy = rn_text_copy(value);
    if (copy)
    {
+      // a display only shows a result, that is not a change
+      if ((param->type == RN_PARAM_TEXT) && (strcmp(param->value_text, copy) != 0)) data->change_count++;
+
       free(param->value_text);
       param->value_text = copy;
    }
@@ -4204,6 +4434,7 @@ void rn_param_reset(RN_GraphData *data, RN_Id param_id) // <<<
    param->value_bool   = param->default_bool;
    param->value_number = param->default_number;
    param->value_select = param->default_select;
+   data->change_count++;
    rn_param_set_text(data, param_id, param->default_text);
 } // >>>
 
@@ -4275,6 +4506,7 @@ void rn_graph_remove_node(RN_GraphData *data, RN_Id node_id) // <<<
       data->nodes[i] = data->nodes[i + 1];
    }
    data->node_count--;
+   data->change_count++;
 } // >>>
 
 void rn_graph_remove_link(RN_GraphData *data, RN_Id link_id) // <<<
@@ -4289,6 +4521,7 @@ void rn_graph_remove_link(RN_GraphData *data, RN_Id link_id) // <<<
             data->links[j] = data->links[j + 1];
          }
          data->link_count--;
+         data->change_count++;
          return;
       }
    }
@@ -4572,6 +4805,8 @@ void rn_ui_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
        case RN_UI_EDIT:    rn_ui_update_edit  (draw, data); break;
        case RN_UI_MENU:    rn_ui_update_menu  (draw, data); break;
     }
+
+    rn_graph_update_previews(data, draw->pool);
 } // >>>
 // >>>
 

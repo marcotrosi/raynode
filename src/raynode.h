@@ -202,6 +202,7 @@ typedef struct
    int           display_rows;  // height in rows
    Image         image;         // RN_PARAM_DISPLAY_IMAGE, only until it is drawn and turned into a texture
    Texture2D     texture;
+   char         *display_message; // why a preview is empty, NULL shows the name
 } RN_Param;
 
 typedef struct
@@ -269,7 +270,9 @@ typedef struct
    RN_TypeItem *items;      // pins and params in the order they are shown
    int          item_count;
    RN_Action    action;     // what the node does, can be NULL
-   void        *userdata;   // for the action
+   RN_Action    preview;    // fills a display while the graph is edited, can be NULL
+   const char  *preview_name; // of the display
+   void        *userdata;   // for the action and the preview
 } RN_NodeType;
 
 typedef struct
@@ -298,6 +301,9 @@ typedef struct
    int      link_count;
 
    RN_Id next_id;
+
+   int change_count;         // changes of nodes, values and links, but not of positions
+   int preview_change_count; // change_count of the last previews
 
    // commands of the current run, the first one is running
    RN_Job *jobs;
@@ -343,6 +349,8 @@ typedef struct
    float      param_start_value;     // number at the beginning of the drag
    bool       param_drag_fine;       // shift was down in the last frame
    int        item_hovered;          // item of the open dropdown, -1 if none
+   RN_Id      param_copied;          // text display that was copied with a click
+   double     param_copied_time;
 
    // menu to add nodes, in screen coordinates so that the size doesn't depend on the zoom
    Vector2     menu_pos;
@@ -518,6 +526,11 @@ extern bool   rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *n
 extern bool   rn_type_add_display_image(RN_Pool *pool, RN_Id type_id, const char *name, float width, int row_count);
 extern bool   rn_type_add_display_text(RN_Pool *pool, RN_Id type_id, const char *name, float width, int row_count);
 extern bool   rn_type_set_action(RN_Pool *pool, RN_Id type_id, RN_Action action, void *userdata);
+
+// shows something in a display while the graph is edited, e.g. what the action would do, without running it
+// the preview can read inputs and params like an action but can't start commands, an error is shown in gray in the display
+// to get the inputs the actions of the nodes before it are called after every change, so nodes with outputs have to be fast
+extern bool   rn_type_set_preview(RN_Pool *pool, RN_Id type_id, const char *display_name, RN_Action preview);
 extern void   rn_pool_set_free_value(RN_Pool *pool, RN_FreeValue free_value);
 
 // runs the end nodes (nodes with an action but without outputs) and everything they depend on
@@ -527,6 +540,7 @@ extern bool         rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView
 extern bool         rn_graph_is_running(RN_GraphData *data);
 extern void         rn_graph_cancel_run(RN_GraphData *data);
 extern void         rn_graph_update_run(RN_GraphData *data); // called by rn_ui_update, only needed without GUI
+extern void         rn_graph_update_previews(RN_GraphData *data, RN_Pool *pool); // called by rn_ui_update, does nothing if the graph didn't change
 extern const char * rn_graph_get_error(RN_GraphData *data, RN_Id *node_id); // why the last run failed, node_id can be NULL
 
 // only for actions, the graph must not be changed while it is running

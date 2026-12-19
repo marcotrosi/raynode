@@ -40,21 +40,39 @@ static void command_free(void *value)
    free(command);
 }
 
-static void command_print(const Command *command)
+// as it is typed in a shell, with quotes where they are needed, has to be freed
+static char * command_to_text(const Command *command)
 {
+   static const char *safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:,+%@";
+
+   int size = 1;
    for (int i = 0; i < command->count; i++)
    {
-      // quotes, so that it can be copied into a shell
-      printf((i > 0) ? " '" : "'");
-      for (const char *c = command->args[i]; *c != 0; c++)
-      {
-         if (*c == '\'') printf("'\\''");
-         else            putchar(*c);
-      }
-      printf("'");
+      size += (strlen(command->args[i]) * 4) + 3; // worst case: only quotes
    }
-   printf("\n");
-   fflush(stdout);
+
+   char *text = malloc(size);
+   char *end  = text;
+   for (int i = 0; i < command->count; i++)
+   {
+      const char *arg       = command->args[i];
+      bool        is_quoted = (arg[0] == 0) || (arg[strspn(arg, safe)] != 0);
+
+      if (i > 0) *end++ = ' ';
+      if (is_quoted) *end++ = '\'';
+      for (const char *c = arg; *c != 0; c++)
+      {
+         if (*c == '\'')
+         {
+            memcpy(end, "'\\''", 4);
+            end += 4;
+         }
+         else *end++ = *c;
+      }
+      if (is_quoted) *end++ = '\'';
+   }
+   *end = 0;
+   return text;
 }
 
 // starts the command in the background, done gets the result
@@ -125,18 +143,39 @@ static bool save_done(RN_Run *run, const RN_CommandResult *result, void *userdat
    return ok;
 }
 
-static bool save_action(RN_Run *run)
+static Command * save_command(RN_Run *run, const char *suffix)
 {
    Command    *image = rn_run_get_input(run, "Image");
    const char *file  = rn_run_get_text(run, "File");
-   if (!image)       return rn_run_error(run, "Image is not connected");
-   if (file[0] == 0) return rn_run_error(run, "File is empty");
+   if (!image || (file[0] == 0))
+   {
+      rn_run_error(run, image ? "File is empty" : "Image is not connected");
+      return NULL;
+   }
 
-   // the file gets its real name when it is complete, so a cancelled run doesn't leave a broken file
    Command *command = command_copy(image);
-   command_add(command, TextFormat("%s:%s.part", formats[rn_run_get_select(run, "Format")], file));
-   command_print(command);
-   return command_start(run, command, save_done, strdup(file));
+   command_add(command, TextFormat("%s:%s%s", formats[rn_run_get_select(run, "Format")], file, suffix));
+   return command;
+}
+
+static bool save_action(RN_Run *run)
+{
+   // the file gets its real name when it is complete, so a cancelled run doesn't leave a broken file
+   Command *command = save_command(run, ".part");
+   return command && command_start(run, command, save_done, strdup(rn_run_get_text(run, "File")));
+}
+
+// shows the command while the graph is edited
+static bool save_preview(RN_Run *run)
+{
+   Command *command = save_command(run, "");
+   if (!command) return false;
+
+   char *text = command_to_text(command);
+   bool  ok   = rn_run_set_text(run, "Command", text);
+   free(text);
+   command_free(command);
+   return ok;
 }
 
 static bool view_done(RN_Run *run, const RN_CommandResult *result, void *userdata)
@@ -211,7 +250,9 @@ static void add_types(RN_Pool *pool)
    rn_type_add_pin         (pool, save, "Image", RN_PIN_INPUT,  RN_PIN_IMAGE);
    rn_type_add_param_text  (pool, save, "File", "out/output.png");
    rn_type_add_param_select(pool, save, "Format", formats, 4, 0);
+   rn_type_add_display_text(pool, save, "Command", 240.0f, 3);
    rn_type_set_action      (pool, save, save_action, NULL);
+   rn_type_set_preview     (pool, save, "Command", save_preview);
 
    RN_Id view = rn_pool_add_type(pool, "View", "View Image", "Input/Output");
    rn_type_add_pin          (pool, view, "Image", RN_PIN_INPUT, RN_PIN_IMAGE);
@@ -263,7 +304,7 @@ static void add_example(RN_GraphData *gd, RN_Pool *pool)
    RN_Id blur1 = add_node(gd, pool, "Blur", 340, 80);
    RN_Id blur2 = add_node(gd, pool, "Blur", 340, 260);
    RN_Id save  = add_node(gd, pool, "Save", 620, 80);
-   RN_Id view  = add_node(gd, pool, "View", 620, 220);
+   RN_Id view  = add_node(gd, pool, "View", 620, 290);
    RN_Id info  = add_node(gd, pool, "Info", 900, 80);
    (void)add_node(gd, pool, "Text",  720, 560);
    (void)add_node(gd, pool, "Types", 60, 560);
