@@ -1,4 +1,5 @@
 #include "raynode.h"
+#include "raynode_font.h"
 #include "raylib.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -4203,7 +4204,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
          }
    }
 
-   // ASCII and the european characters (Latin-1 and Latin Extended-A)
+   // ASCII and the european characters (Latin-1 and Latin Extended-A), the font data contains only these
    int codepoints[0x180 - 0x20];
    int codepoint_count = 0;
    for (int i = 0x20; i < 0x180; i++)
@@ -4212,7 +4213,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
       codepoints[codepoint_count++] = i;
    }
 
-   st->font = LoadFontEx("assets/fonts/dejavu-sans/DejaVuSans.ttf", 32, codepoints, codepoint_count);
+   st->font = LoadFontFromMemory(".ttf", rn_font_data, sizeof(rn_font_data), 32, codepoints, codepoint_count);
    if (st->font.texture.id == 0)
    {
       TraceLog(LOG_ERROR, "Failed to load font");
