@@ -1,7 +1,7 @@
 // Test program for raynode itself: nodes, layout, view, parameters, shortcuts, running and errors
 // The nodes only calculate with numbers and texts, so no other program has to be installed
 
-#include "app.h"
+#include "raynode_app.h"
 #include "raylib.h"
 #include "raynode.h"
 

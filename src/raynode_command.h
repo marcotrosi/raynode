@@ -1,5 +1,5 @@
-#ifndef COMMAND_H
-#define COMMAND_H
+#ifndef RAYNODE_COMMAND_H
+#define RAYNODE_COMMAND_H
 
 #include "raynode.h"
 
@@ -35,6 +35,6 @@ extern bool       cmd_args_start(RN_Run *run, const char *program, CMD_Args *arg
 // like printf into new memory, has to be freed
 extern char     * cmd_text_new(const char *format, ...);
 
-#endif // COMMAND_H
+#endif // RAYNODE_COMMAND_H
 
 // vim: fdm=marker fmr=<<<,>>>

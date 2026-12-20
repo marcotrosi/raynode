@@ -1,23 +1,48 @@
-.PHONY: all dir cln tst tst_imagemagick tst_ffmpeg
+.PHONY: all lib tst examples imagemagick ffmpeg install uninstall cln
+
+# where "make install" copies the library, e.g. make install PREFIX=/path/to/folder
+PREFIX?=/usr/local
 
 CC=clang
-CFLAGS=-framework CoreVideo -framework IOKit -framework Cocoa -framework GLUT -framework OpenGL -framework QuartzCore
-INC=/opt/homebrew/lib/libraylib.a -I/opt/homebrew/include -Isrc
+AR=ar
+CFLAGS=-O2
+RAYLIB_INC=/opt/homebrew/include
+RAYLIB_LIB=/opt/homebrew/lib/libraylib.a
+LDFLAGS=-framework CoreVideo -framework IOKit -framework Cocoa -framework GLUT -framework OpenGL -framework QuartzCore
 
-all: tst tst_imagemagick tst_ffmpeg
+LIB=out/libraynode.a
+OBJ=out/raynode.o out/raynode_app.o out/raynode_command.o
+HDR=src/raynode.h src/raynode_app.h src/raynode_command.h
 
-dir:
-	mkdir -p out
+all: lib tst examples
 
-cln:
-	rm -r out
+# library
+lib: ${LIB}
+
+${LIB}: ${OBJ}
+	${AR} rcs $@ ${OBJ}
+
+out/%.o: src/%.c ${HDR} src/raynode_font.h
+	@mkdir -p out
+	${CC} ${CFLAGS} -Isrc -I${RAYLIB_INC} -c $< -o $@
 
 # raynode itself, without other programs
-tst: dir
-	${CC} ${CFLAGS} ${INC} tst/main.c tst/app.c src/raynode.c -o out/test
+tst: ${LIB}
+	${CC} ${CFLAGS} -Isrc -I${RAYLIB_INC} tst/main.c ${LIB} ${RAYLIB_LIB} ${LDFLAGS} -o out/test
 
-tst_imagemagick: dir
-	${CC} ${CFLAGS} ${INC} tst/main_imagemagick.c tst/app.c src/raynode.c src/command.c src/imagemagick.c -o out/test_imagemagick
+# the examples have their own makefiles, here they use the library from this folder instead of an installed one
+examples: imagemagick ffmpeg
 
-tst_ffmpeg: dir
-	${CC} ${CFLAGS} ${INC} tst/main_ffmpeg.c tst/app.c src/raynode.c src/command.c src/ffmpeg.c -o out/test_ffmpeg
+imagemagick ffmpeg: ${LIB}
+	${MAKE} -C examples/$@ OUT=../../out RAYNODE_INC=../../src RAYNODE_LIB=../../${LIB}
+
+install: ${LIB}
+	mkdir -p "${PREFIX}/lib" "${PREFIX}/include"
+	cp ${LIB} "${PREFIX}/lib/"
+	cp ${HDR} "${PREFIX}/include/"
+
+uninstall:
+	rm -f "${PREFIX}/lib/libraynode.a" "${PREFIX}/include/raynode.h" "${PREFIX}/include/raynode_app.h" "${PREFIX}/include/raynode_command.h"
+
+cln:
+	rm -rf out

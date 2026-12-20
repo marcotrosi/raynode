@@ -1,6 +1,6 @@
-// Test program for the ImageMagick nodes, needs the program "magick"
+// GUI for ImageMagick, needs the program "magick"
 
-#include "app.h"
+#include "raynode_app.h"
 #include "raynode.h"
 #include "imagemagick.h"
 

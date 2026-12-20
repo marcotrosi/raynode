@@ -1,7 +1,7 @@
-// Test program for the FFmpeg nodes, needs the program "ffmpeg"
-// examples/ffmpeg-order.graph shows how the order of the filters changes the result
+// GUI for FFmpeg, needs the program "ffmpeg"
+// ffmpeg.graph shows how the order of the filters changes the result
 
-#include "app.h"
+#include "raynode_app.h"
 #include "raynode.h"
 #include "ffmpeg.h"
 
