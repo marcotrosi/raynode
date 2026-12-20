@@ -12,6 +12,7 @@ This guide is for programmers who want to build a node editor with raynode.
 - [Save and load](#save-and-load)
 - [Your own window](#your-own-window)
 - [Controls](#controls)
+- [Graph file format](#graph-file-format)
 
 All functions are described in [raynode.h](../src/raynode.h).
 
@@ -226,28 +227,7 @@ If several nodes should become one command, let the links carry the command inst
 
 `raynode_app.c` does this for you. In your own window, use `rn_graph_save` and `rn_graph_load`, see [raynode_app.c](../src/raynode_app.c).
 
-A graph file is a text file that can also be written by hand. Parameters that are missing keep their default value:
-
-```
-raynode 1
-view 0 0 1
-
-node 1 "Number" 40 60
-   param "Value" 5
-
-node 2 "Math" 290 60
-   param "Operation" "Add"
-
-node 3 "Show" 560 60
-
-link 1 "Number" 2 "A"
-link 1 "Number" 2 "B"
-link 2 "Number" 3 "Number"
-```
-
-- `view` is the position and the zoom of the view.
-- `node` has a number, the name of the type and the position. `closed` at the end collapses the node.
-- `link` goes from the output of a node to the input of another one.
+A graph file is a text file that can also be written by hand, see [Graph file format](#graph-file-format).
 
 A file needs a program that knows its node types. It contains the names of the types, pins and parameters, so if you rename them later, old files don't fit anymore. The label of a type can be changed, it is not saved.
 
@@ -351,3 +331,159 @@ Ctrl works instead of Cmd, too.
 | Run | Cmd+R or Shift+Enter |
 | Save | Cmd+S |
 | Open a graph | drop the file on the window, or give it as argument |
+
+## Graph file format
+
+This file puts a small image on top of a larger one. It uses the nodes of the [ImageMagick example](../examples/imagemagick):
+
+```
+raynode 1
+view 10 20 0.9
+
+node 1 "Load" 20 60
+   param "File" "logo:"
+
+node 2 "Load" 20 200 closed
+   param "File" "rose:"
+
+node 3 "Composite" 300 60
+   param "Blend" "Multiply"
+   param "Opacity" 80
+
+node 4 "View" 600 60
+
+link 1 "Image" 3 "Background"
+link 2 "Image" 3 "Foreground"
+link 3 "Image" 4 "Image"
+```
+
+There is one entry per line, and the first word tells what it is:
+
+| Entry | How often | Where |
+|---|---|---|
+| `raynode` | exactly once | first line |
+| `view` | optional, once | anywhere after the first line |
+| `node` | any number | before its `param` and `link` lines |
+| `param` | optional, once per parameter | after its node and before the next node |
+| `link` | any number | after both of its nodes |
+
+Inside a line, the values always have the order shown below. Empty lines and spaces at the start of a line are ignored. Comments are not possible.
+
+### `raynode`
+
+```
+raynode 1
+        |
+        version
+```
+
+| Value | Meaning | If it is missing |
+|---|---|---|
+| version | version of the file format, not of raynode, at the moment always `1` | the file can't be loaded |
+
+### `view`
+
+```
+view 10 20 0.9
+     |  |  |
+     x  y  zoom
+```
+
+| Value | Meaning |
+|---|---|
+| x, y | where the position 0, 0 of the graph is in the window, in pixels from the top left corner |
+| zoom | `1` is the normal size, `2` is twice as large, from `0.4` to `4` |
+
+Without this line the view is `0 0 1`. If the line is there, it needs all three values.
+
+### `node`
+
+```
+node 2 "Load" 20 200 closed
+     | |      |  |   |
+     | |      x  y   collapsed
+     | type
+     number
+```
+
+| Value | Meaning | If it is missing |
+|---|---|---|
+| number | a whole number from 1, every node needs a different one. Only the links in this file use it. | the file can't be loaded |
+| type | name of the node type, this is the second argument of `rn_pool_add_type`. It can be different from the title of the node: the type `"Load"` has the title "Load Image". | the file can't be loaded |
+| x, y | position of the top left corner in the graph, can be negative. x goes to the right, y goes down. | the file can't be loaded |
+| `closed` | the node is collapsed | the node is open |
+
+Nodes that come later are drawn on top of the earlier ones. When raynode saves a graph, it numbers the nodes again in this order.
+
+### `param`
+
+```
+param "Opacity" 80
+      |         |
+      name      value
+```
+
+| Value | Meaning | If it is missing |
+|---|---|---|
+| name | name of the parameter, as it is shown in the node | the file can't be loaded |
+| value | depends on the kind of parameter, see below | the file can't be loaded |
+
+A `param` line belongs to the last `node` line above it. The order of the parameters doesn't matter. A parameter without a line gets its default value, that is the value from the `rn_type_add_param_...` function.
+
+| Parameter | Added with | Value | Example |
+|---|---|---|---|
+| Number | `rn_type_add_param_number` | a number with a point, without quotes. If it is too small or too large, the minimum or maximum is used. | `param "Opacity" 80` |
+| Switch | `rn_type_add_param_bool` | `on` or `off`, without quotes | `param "Audio" off` |
+| Dropdown | `rn_type_add_param_select` | the text of the item, in quotes | `param "Blend" "Multiply"` |
+| Text | `rn_type_add_param_text` | any text in quotes, can be empty | `param "File" "my photo.png"` |
+
+Displays are not saved, because they only show results.
+
+### `link`
+
+```
+link 1 "Image" 3 "Background"
+     | |       | |
+     | |       | input
+     | |       to node
+     | output
+     from node
+```
+
+| Value | Meaning |
+|---|---|
+| from node | number of the node where the link starts |
+| output | name of the output of this node |
+| to node | number of the node where the link ends |
+| input | name of the input of this node |
+
+All four values are needed. The names are the ones from `rn_type_add_pin`, and they are shown next to the pins. An input and an output can have the same name, like `"Image"` in the last line of the example. The first name is always the output, the second one always the input.
+
+An output can have many links, an input only one. The pins have to fit together, and the links must not form a loop.
+
+### Names and texts
+
+Names and texts are in quotes, and upper and lower case matter. Inside of quotes these have a special meaning:
+
+| Write | For |
+|---|---|
+| `\"` | a quote |
+| `\\` | a backslash |
+| `\n` | a new line |
+| `\r` | a carriage return |
+
+### Mistakes in a file
+
+These stop the loading, and the message contains the line:
+
+- a line that can't be read, for example because a value is missing
+- an unknown node type
+- a node number that is used twice
+- a link to a node that doesn't exist or comes later in the file
+
+These are ignored, and the rest is loaded. The message tells only the first one:
+
+- an unknown parameter, or a value that doesn't fit to it. The parameter keeps its default value.
+- a link that is not possible, for example because a pin doesn't exist, the pins don't fit together or the input already has a link
+
+If the graph is saved after that, the ignored lines are lost.
