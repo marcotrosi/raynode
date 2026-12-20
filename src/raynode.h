@@ -117,6 +117,21 @@ typedef enum
 
 typedef enum
 {
+   RN_COLOR_DEFAULT, // color of the theme for everything that has no own color
+   RN_COLOR_GRAY,
+   RN_COLOR_RED,
+   RN_COLOR_ORANGE,
+   RN_COLOR_YELLOW,
+   RN_COLOR_GREEN,
+   RN_COLOR_TEAL,
+   RN_COLOR_BLUE,
+   RN_COLOR_PURPLE,
+   RN_COLOR_PINK,
+   RN_COLOR_COUNT
+} RN_Color; // only a name, the theme decides how it looks, see RN_Style
+
+typedef enum
+{
    RN_PARAM_BOOL,
    RN_PARAM_NUMBER,
    RN_PARAM_SELECT,
@@ -245,7 +260,7 @@ typedef void (*RN_FreeValue)(void *value);
 typedef struct
 {
    char         *name;
-   Color         color;
+   RN_Color      color;
    RN_FreeValue  free_value;
 } RN_CustomPinType;
 
@@ -268,6 +283,7 @@ typedef struct
    char        *name;       // unique in the pool
    char        *label;      // user-visible
    char        *category;   // group in the menu
+   RN_Color     color;      // of the header
    RN_TypeItem *items;      // pins and params in the order they are shown
    int          item_count;
    RN_Action    action;     // what the node does, can be NULL
@@ -444,8 +460,10 @@ typedef struct
     Color node_highlight;
     Color node_error;
     Color node_running;
-    Color node_title_bg;
-    Color node_title_fg;
+    Color node_title_bg;       // for RN_COLOR_DEFAULT
+    Color node_title_fg_light; // the one that is easier to read on the header is used
+    Color node_title_fg_dark;
+    Color node_title_colors[RN_COLOR_COUNT]; // header for each RN_Color, RN_COLOR_DEFAULT is not used
     Color pin_label;
     Color pin_any;
     Color pin_image;
@@ -453,6 +471,7 @@ typedef struct
     Color pin_video;
     Color pin_text;
     Color pin_number;
+    Color pin_colors[RN_COLOR_COUNT]; // custom pin types for each RN_Color, RN_COLOR_DEFAULT is not used, it is the same as pin_any
     Color param_value_bg;
     Color param_value_fg;
     Color param_value_on;
@@ -512,7 +531,7 @@ extern void           rn_style_free(RN_Style *style);
 // all strings are copied, the pool has to stay valid as long as there are nodes made from it
 extern RN_Pool      * rn_pool_new(void);
 extern void           rn_pool_free(RN_Pool *pool);
-extern RN_PinType     rn_pool_add_pin_type(RN_Pool *pool, const char *name, Color color); // returns the existing type if the name is already used
+extern RN_PinType     rn_pool_add_pin_type(RN_Pool *pool, const char *name, RN_Color color); // returns the existing type if the name is already used
 extern RN_PinType     rn_pool_get_pin_type(RN_Pool *pool, const char *name);              // also finds "any", "image", "audio", "video", "text", "number"
 extern RN_Id          rn_pool_add_type(RN_Pool *pool, const char *name, const char *label, const char *category); // RN_NO_ID if the name is already used
 extern RN_Id          rn_pool_get_type_id(RN_Pool *pool, const char *name);
@@ -526,6 +545,7 @@ extern bool   rn_type_add_param_text(RN_Pool *pool, RN_Id type_id, const char *n
 
 extern bool   rn_type_add_display_image(RN_Pool *pool, RN_Id type_id, const char *name, float width, int row_count);
 extern bool   rn_type_add_display_text(RN_Pool *pool, RN_Id type_id, const char *name, float width, int row_count);
+extern bool   rn_type_set_color(RN_Pool *pool, RN_Id type_id, RN_Color color); // header of the node, the text color is chosen automatically
 extern bool   rn_type_set_action(RN_Pool *pool, RN_Id type_id, RN_Action action, void *userdata);
 
 // shows something in a display while the graph is edited, e.g. what the action would do, without running it

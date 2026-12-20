@@ -217,6 +217,10 @@ static int             rn_node_count_rows(RN_GraphData *data, RN_Node *n);
 static float           rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
 static void            rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
 static void            rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
+static Color           rn_node_get_title_bg(RN_DrawContext *draw, RN_Node *n);
+static Color           rn_style_get_title_fg(RN_Style *style, Color title_bg);
+static float           rn_color_get_luminance(Color color);
+static float           rn_color_get_contrast(Color a, Color b);
 static void            rn_node_draw_title(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
 static void            rn_node_draw_messages(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_node_draw_message(RN_DrawContext *draw, RN_Id node_id, const char *text, Color color);
@@ -665,11 +669,45 @@ static void rn_node_draw(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) /
 
 } // >>>
 
+static float rn_color_get_luminance(Color color) // <<<
+{
+   // how bright the eye sees it, from 0 to 1
+   Vector4 c = ColorNormalize(color);
+   float   r = (c.x <= 0.04045f) ? c.x / 12.92f : powf((c.x + 0.055f) / 1.055f, 2.4f);
+   float   g = (c.y <= 0.04045f) ? c.y / 12.92f : powf((c.y + 0.055f) / 1.055f, 2.4f);
+   float   b = (c.z <= 0.04045f) ? c.z / 12.92f : powf((c.z + 0.055f) / 1.055f, 2.4f);
+
+   return (0.2126f * r) + (0.7152f * g) + (0.0722f * b);
+} // >>>
+
+static float rn_color_get_contrast(Color a, Color b) // <<<
+{
+   // from 1 (same) to 21 (black and white)
+   float la = rn_color_get_luminance(a);
+   float lb = rn_color_get_luminance(b);
+   return (fmaxf(la, lb) + 0.05f) / (fminf(la, lb) + 0.05f);
+} // >>>
+
+static Color rn_style_get_title_fg(RN_Style *style, Color title_bg) // <<<
+{
+   bool is_light = rn_color_get_contrast(title_bg, style->node_title_fg_light) >= rn_color_get_contrast(title_bg, style->node_title_fg_dark);
+   return is_light ? style->node_title_fg_light : style->node_title_fg_dark;
+} // >>>
+
+static Color rn_node_get_title_bg(RN_DrawContext *draw, RN_Node *n) // <<<
+{
+   // nodes don't need a type
+   RN_NodeType *type = draw->pool ? rn_pool_get_type(draw->pool, rn_pool_get_type_id(draw->pool, n->type)) : NULL;
+
+   return (type && (type->color != RN_COLOR_DEFAULT)) ? draw->style->node_title_colors[type->color] : draw->style->node_title_bg;
+} // >>>
+
 static void rn_node_draw_title(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout) // <<<
 {
+   Color   title_bg = rn_node_get_title_bg(draw, n);
    Vector2 text_pos = { layout->node_rec.x + layout->title_x, layout->node_rec.y + layout->title_y };
-   DrawRectangleRounded(layout->node_rec, layout->node_roundness, layout->segments, draw->style->node_title_bg);
-   rn_draw_text(draw, n->label, text_pos, draw->style->node_title_fg);
+   DrawRectangleRounded(layout->node_rec, layout->node_roundness, layout->segments, title_bg);
+   rn_draw_text(draw, n->label, text_pos, rn_style_get_title_fg(draw->style, title_bg));
 } // >>>
 
 static void rn_node_draw_body(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout) // <<<
@@ -885,7 +923,11 @@ static Color rn_pin_get_color(RN_DrawContext *draw, RN_PinType type) // <<<
 
    if (draw->pool && (type >= RN_PIN_CUSTOM) && rn_pool_has_pin_type(draw->pool, type))
    {
-      return draw->pool->pin_types[type - RN_PIN_CUSTOM].color;
+      RN_Color color = draw->pool->pin_types[type - RN_PIN_CUSTOM].color;
+      if ((color > RN_COLOR_DEFAULT) && (color < RN_COLOR_COUNT))
+      {
+         return draw->style->pin_colors[color];
+      }
    }
    return draw->style->pin_any;
 } // >>>
@@ -3130,7 +3172,7 @@ void rn_pool_free(RN_Pool *pool) // <<<
    free(pool);
 } // >>>
 
-RN_PinType rn_pool_add_pin_type(RN_Pool *pool, const char *name, Color color) // <<<
+RN_PinType rn_pool_add_pin_type(RN_Pool *pool, const char *name, RN_Color color) // <<<
 {
    if (!name)
    {
@@ -3322,6 +3364,18 @@ bool rn_type_add_display_text(RN_Pool *pool, RN_Id type_id, const char *name, fl
 
    item->param.display_width = width;
    item->param.display_rows  = row_count;
+   return true;
+} // >>>
+
+bool rn_type_set_color(RN_Pool *pool, RN_Id type_id, RN_Color color) // <<<
+{
+   RN_NodeType *type = rn_pool_get_type(pool, type_id);
+   if (!type || (color < RN_COLOR_DEFAULT) || (color >= RN_COLOR_COUNT))
+   {
+      return false;
+   }
+
+   type->color = color;
    return true;
 } // >>>
 
@@ -4053,7 +4107,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_error               = RN_CHERRY;
             st->node_running             = RN_AZURE;
             st->node_title_bg            = RN_ROYAL;
-            st->node_title_fg            = RN_GRAY8;
+            st->node_title_fg_light      = RN_GRAY8;
+            st->node_title_fg_dark       = RN_GRAY1;
             st->pin_label                = RN_GRAY8;
             st->pin_any                  = RN_GRAY7;
             st->pin_image                = RN_HONEY;
@@ -4066,6 +4121,27 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->param_value_on           = RN_PETROL;
             st->link_connected           = RN_GRAY8;
             st->link_connecting          = RN_HONEY;
+
+            // colors with a name
+            st->node_title_colors[RN_COLOR_GRAY]     = RN_GRAY4;
+            st->node_title_colors[RN_COLOR_RED]      = RN_ROYAL;
+            st->node_title_colors[RN_COLOR_ORANGE]   = RN_RUST;
+            st->node_title_colors[RN_COLOR_YELLOW]   = RN_MUSTARD;
+            st->node_title_colors[RN_COLOR_GREEN]    = RN_MOSS;
+            st->node_title_colors[RN_COLOR_TEAL]     = RN_LAKE;
+            st->node_title_colors[RN_COLOR_BLUE]     = RN_DENIM;
+            st->node_title_colors[RN_COLOR_PURPLE]   = RN_OBSIDIAN;
+            st->node_title_colors[RN_COLOR_PINK]     = RN_BORDEAUX;
+
+            st->pin_colors[RN_COLOR_GRAY]            = RN_GRAY6;
+            st->pin_colors[RN_COLOR_RED]             = RN_CHERRY;
+            st->pin_colors[RN_COLOR_ORANGE]          = RN_PUMPKIN;
+            st->pin_colors[RN_COLOR_YELLOW]          = RN_HONEY;
+            st->pin_colors[RN_COLOR_GREEN]           = RN_GRAS;
+            st->pin_colors[RN_COLOR_TEAL]            = RN_SEA;
+            st->pin_colors[RN_COLOR_BLUE]            = RN_AZURE;
+            st->pin_colors[RN_COLOR_PURPLE]          = RN_VIOLET;
+            st->pin_colors[RN_COLOR_PINK]            = RN_PINK;
 
             // typography
             st->font_size                = 14;
@@ -4096,7 +4172,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_error               = RN_CHERRY;
             st->node_running             = RN_AZURE;
             st->node_title_bg            = MAROON;
-            st->node_title_fg            = RN_GRAY8;
+            st->node_title_fg_light      = RN_GRAY8;
+            st->node_title_fg_dark       = RN_GRAY1;
             st->pin_label                = RN_GRAY8;
             st->pin_any                  = RN_GRAY7;
             st->pin_image                = RN_HONEY;
@@ -4109,6 +4186,27 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->param_value_on           = RN_PETROL;
             st->link_connected           = RN_GRAY3;
             st->link_connecting          = RN_HONEY;
+
+            // colors with a name
+            st->node_title_colors[RN_COLOR_GRAY]     = RN_GRAY4;
+            st->node_title_colors[RN_COLOR_RED]      = RN_ROYAL;
+            st->node_title_colors[RN_COLOR_ORANGE]   = RN_RUST;
+            st->node_title_colors[RN_COLOR_YELLOW]   = RN_MUSTARD;
+            st->node_title_colors[RN_COLOR_GREEN]    = RN_MOSS;
+            st->node_title_colors[RN_COLOR_TEAL]     = RN_LAKE;
+            st->node_title_colors[RN_COLOR_BLUE]     = RN_DENIM;
+            st->node_title_colors[RN_COLOR_PURPLE]   = RN_OBSIDIAN;
+            st->node_title_colors[RN_COLOR_PINK]     = RN_BORDEAUX;
+
+            st->pin_colors[RN_COLOR_GRAY]            = RN_GRAY6;
+            st->pin_colors[RN_COLOR_RED]             = RN_CHERRY;
+            st->pin_colors[RN_COLOR_ORANGE]          = RN_PUMPKIN;
+            st->pin_colors[RN_COLOR_YELLOW]          = RN_HONEY;
+            st->pin_colors[RN_COLOR_GREEN]           = RN_GRAS;
+            st->pin_colors[RN_COLOR_TEAL]            = RN_SEA;
+            st->pin_colors[RN_COLOR_BLUE]            = RN_AZURE;
+            st->pin_colors[RN_COLOR_PURPLE]          = RN_VIOLET;
+            st->pin_colors[RN_COLOR_PINK]            = RN_PINK;
 
             // typography
             st->font_size                = 14;
@@ -4139,7 +4237,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_error               = RN_CHERRY;
             st->node_running             = RN_AZURE;
             st->node_title_bg            = MAROON;
-            st->node_title_fg            = RN_GRAY2;
+            st->node_title_fg_light      = RN_GRAY8;
+            st->node_title_fg_dark       = RN_GRAY1;
             st->pin_label                = RN_GRAY2;
             st->pin_any                  = RN_GRAY7;
             st->pin_image                = RN_HONEY;
@@ -4152,6 +4251,27 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->param_value_on           = RN_STEEL;
             st->link_connected           = RN_GRAY8;
             st->link_connecting          = RN_HONEY;
+
+            // colors with a name
+            st->node_title_colors[RN_COLOR_GRAY]     = RN_GRAY7;
+            st->node_title_colors[RN_COLOR_RED]      = RN_ROSE;
+            st->node_title_colors[RN_COLOR_ORANGE]   = RN_PEACH;
+            st->node_title_colors[RN_COLOR_YELLOW]   = RN_BUTTER;
+            st->node_title_colors[RN_COLOR_GREEN]    = RN_MINT;
+            st->node_title_colors[RN_COLOR_TEAL]     = RN_TIFFANY;
+            st->node_title_colors[RN_COLOR_BLUE]     = RN_SKY;
+            st->node_title_colors[RN_COLOR_PURPLE]   = RN_LAVENDER;
+            st->node_title_colors[RN_COLOR_PINK]     = RN_PETALS;
+
+            st->pin_colors[RN_COLOR_GRAY]            = RN_GRAY5;
+            st->pin_colors[RN_COLOR_RED]             = RN_ROYAL;
+            st->pin_colors[RN_COLOR_ORANGE]          = RN_RUST;
+            st->pin_colors[RN_COLOR_YELLOW]          = RN_MUSTARD;
+            st->pin_colors[RN_COLOR_GREEN]           = RN_MOSS;
+            st->pin_colors[RN_COLOR_TEAL]            = RN_LAKE;
+            st->pin_colors[RN_COLOR_BLUE]            = RN_PETROL;
+            st->pin_colors[RN_COLOR_PURPLE]          = RN_OBSIDIAN;
+            st->pin_colors[RN_COLOR_PINK]            = RN_BORDEAUX;
 
             // typography
             st->font_size                = 14;
@@ -4182,7 +4302,8 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->node_error               = RN_CHERRY;
             st->node_running             = RN_AZURE;
             st->node_title_bg            = MAROON;
-            st->node_title_fg            = RN_GRAY5;
+            st->node_title_fg_light      = RN_GRAY8;
+            st->node_title_fg_dark       = RN_GRAY1;
             st->pin_label                = RN_GRAY2;
             st->pin_any                  = RN_GRAY7;
             st->pin_image                = RN_HONEY;
@@ -4195,6 +4316,27 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->param_value_on           = RN_STEEL;
             st->link_connected           = RN_GRAY7;
             st->link_connecting          = RN_HONEY;
+
+            // colors with a name
+            st->node_title_colors[RN_COLOR_GRAY]     = RN_GRAY7;
+            st->node_title_colors[RN_COLOR_RED]      = RN_ROSE;
+            st->node_title_colors[RN_COLOR_ORANGE]   = RN_PEACH;
+            st->node_title_colors[RN_COLOR_YELLOW]   = RN_BUTTER;
+            st->node_title_colors[RN_COLOR_GREEN]    = RN_MINT;
+            st->node_title_colors[RN_COLOR_TEAL]     = RN_TIFFANY;
+            st->node_title_colors[RN_COLOR_BLUE]     = RN_SKY;
+            st->node_title_colors[RN_COLOR_PURPLE]   = RN_LAVENDER;
+            st->node_title_colors[RN_COLOR_PINK]     = RN_PETALS;
+
+            st->pin_colors[RN_COLOR_GRAY]            = RN_GRAY5;
+            st->pin_colors[RN_COLOR_RED]             = RN_ROYAL;
+            st->pin_colors[RN_COLOR_ORANGE]          = RN_RUST;
+            st->pin_colors[RN_COLOR_YELLOW]          = RN_MUSTARD;
+            st->pin_colors[RN_COLOR_GREEN]           = RN_MOSS;
+            st->pin_colors[RN_COLOR_TEAL]            = RN_LAKE;
+            st->pin_colors[RN_COLOR_BLUE]            = RN_PETROL;
+            st->pin_colors[RN_COLOR_PURPLE]          = RN_OBSIDIAN;
+            st->pin_colors[RN_COLOR_PINK]            = RN_BORDEAUX;
 
             // typography
             st->font_size                = 14;

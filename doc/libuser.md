@@ -169,6 +169,25 @@ Pins, parameters and displays are found by their name, so a name can be used onl
 
 Only pins that fit together can be linked. There are pin types for images, audio, video, texts and numbers, and `RN_PIN_ANY`. More can be added with `rn_pool_add_pin_type`.
 
+### Colors
+
+Node types can have their own header color, for example to see at a glance which nodes load something and which ones change it. Your own pin types have a color, too:
+
+```c
+   rn_type_set_color(pool, math, RN_COLOR_BLUE);
+
+   RN_PinType mask = rn_pool_add_pin_type(pool, "mask", RN_COLOR_PINK);
+```
+
+You only choose the name of a color, the theme decides how it looks, so it always fits. The color of the title text is chosen automatically. The names are `RN_COLOR_DEFAULT`, `GRAY`, `RED`, `ORANGE`, `YELLOW`, `GREEN`, `TEAL`, `BLUE`, `PURPLE` and `PINK`, all with `RN_COLOR_` at the beginning.
+
+In your own window you can change what a name means, after `rn_style_new`:
+
+```c
+   st->node_title_colors[RN_COLOR_BLUE] = (Color){30, 60, 160, 255};
+   st->pin_colors       [RN_COLOR_PINK] = (Color){240, 80, 150, 255};
+```
+
 ## Rules for actions
 
 - Return `false` with `rn_run_error` if something is wrong. The run stops and the node shows the message.

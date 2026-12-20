@@ -118,11 +118,13 @@ static void add_types(RN_Pool *pool)
 
    // nodes that calculate something <<<
    RN_Id number = rn_pool_add_type(pool, "Number", NULL, "Value");
+   rn_type_set_color       (pool, number, RN_COLOR_BLUE);
    rn_type_add_pin         (pool, number, "Number", RN_PIN_OUTPUT, RN_PIN_NUMBER);
    rn_type_add_param_number(pool, number, "Value", 3.0f, -1000.0f, 1000.0f, 0.5f);
    rn_type_set_action      (pool, number, number_action, NULL);
 
    RN_Id math = rn_pool_add_type(pool, "Math", NULL, "Value");
+   rn_type_set_color       (pool, math, RN_COLOR_BLUE);
    rn_type_add_pin         (pool, math, "A",      RN_PIN_INPUT,  RN_PIN_NUMBER);
    rn_type_add_pin         (pool, math, "Number", RN_PIN_OUTPUT, RN_PIN_NUMBER);
    rn_type_add_pin         (pool, math, "B",      RN_PIN_INPUT,  RN_PIN_NUMBER);
@@ -130,11 +132,13 @@ static void add_types(RN_Pool *pool)
    rn_type_set_action      (pool, math, math_action, NULL);
 
    RN_Id text = rn_pool_add_type(pool, "Text", NULL, "Value");
+   rn_type_set_color       (pool, text, RN_COLOR_BLUE);
    rn_type_add_pin         (pool, text, "Text", RN_PIN_OUTPUT, RN_PIN_TEXT);
    rn_type_add_param_text  (pool, text, "Value", "Hello ");
    rn_type_set_action      (pool, text, text_action, NULL);
 
    RN_Id repeat = rn_pool_add_type(pool, "Repeat", "Repeat Text", "Value");
+   rn_type_set_color       (pool, repeat, RN_COLOR_BLUE);
    rn_type_add_pin         (pool, repeat, "Text",  RN_PIN_INPUT,  RN_PIN_TEXT);
    rn_type_add_pin         (pool, repeat, "Text",  RN_PIN_OUTPUT, RN_PIN_TEXT);
    rn_type_add_pin         (pool, repeat, "Count", RN_PIN_INPUT,  RN_PIN_NUMBER);
@@ -143,21 +147,25 @@ static void add_types(RN_Pool *pool)
 
    // nodes that show something <<<
    RN_Id show_number = rn_pool_add_type(pool, "ShowNumber", "Show Number", "Show");
+   rn_type_set_color         (pool, show_number, RN_COLOR_GREEN);
    rn_type_add_pin          (pool, show_number, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
    rn_type_add_display_text (pool, show_number, "Result", 140.0f, 1);
    rn_type_set_preview      (pool, show_number, "Result", show_number_preview);
 
    RN_Id show_text = rn_pool_add_type(pool, "ShowText", "Show Text", "Show");
+   rn_type_set_color         (pool, show_text, RN_COLOR_GREEN);
    rn_type_add_pin          (pool, show_text, "Text", RN_PIN_INPUT, RN_PIN_TEXT);
    rn_type_add_display_text (pool, show_text, "Result", 200.0f, 4);
    rn_type_set_preview      (pool, show_text, "Result", show_text_preview);
 
    RN_Id picture = rn_pool_add_type(pool, "Picture", NULL, "Show");
+   rn_type_set_color         (pool, picture, RN_COLOR_GREEN);
    rn_type_add_param_number (pool, picture, "Cells", 8.0f, 1.0f, 40.0f, 1.0f);
    rn_type_add_display_image(pool, picture, "Picture", 160.0f, 6);
    rn_type_set_action       (pool, picture, picture_action, NULL);
 
    RN_Id wait = rn_pool_add_type(pool, "Wait", NULL, "Show");
+   rn_type_set_color         (pool, wait, RN_COLOR_ORANGE);
    rn_type_add_param_number (pool, wait, "Seconds", 3.0f, 0.0f, 60.0f, 0.5f);
    rn_type_add_param_bool   (pool, wait, "Fail", false);
    rn_type_add_display_text (pool, wait, "Result", 160.0f, 1);
@@ -165,7 +173,7 @@ static void add_types(RN_Pool *pool)
    // >>>
 
    // nodes that can't do anything, only for the layout <<<
-   RN_PinType mask = rn_pool_add_pin_type(pool, "mask", RN_PINK);
+   RN_PinType mask = rn_pool_add_pin_type(pool, "mask", RN_COLOR_PINK);
 
    RN_Id types = rn_pool_add_type(pool, "Types", "Pin Types", "Layout");
    rn_type_add_pin         (pool, types, "Any",    RN_PIN_INPUT, RN_PIN_ANY);
@@ -187,6 +195,16 @@ static void add_types(RN_Pool *pool)
    rn_type_add_pin         (pool, mix, "Mask", RN_PIN_INPUT, mask); // a pin below the parameters
 
    (void)rn_pool_add_type(pool, "Empty", NULL, "Layout");
+   // >>>
+
+   // all header colors, each with a pin of the same color <<<
+   static const char *colors[RN_COLOR_COUNT] = {"Default", "Gray", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"};
+   for (int i = 0; i < RN_COLOR_COUNT; i++)
+   {
+      RN_Id color = rn_pool_add_type(pool, colors[i], NULL, "Colors");
+      rn_type_set_color(pool, color, i);
+      rn_type_add_pin  (pool, color, "Pin", RN_PIN_INPUT, rn_pool_add_pin_type(pool, colors[i], i));
+   }
    // >>>
 }
 
