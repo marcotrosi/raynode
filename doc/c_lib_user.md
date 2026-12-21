@@ -1,6 +1,6 @@
-# Using raynode in your program
+# Using raynode in C
 
-This guide is for programmers who want to build a node editor with raynode.
+This guide is for programmers who want to build a node editor with raynode in C. For Lua, see [Using raynode in Lua](lua_lib_user.md).
 
 - [Install](#install)
 - [Your first nodes](#your-first-nodes)

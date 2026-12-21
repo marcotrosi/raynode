@@ -273,7 +273,7 @@ typedef struct
    const char          *error;        // stderr
 } RN_CommandResult;
 
-typedef bool (*RN_CommandDone)(RN_Run *run, const RN_CommandResult *result, void *userdata); // returns false if it failed, see rn_run_error
+typedef bool (*RN_CommandDone)(RN_Run *run, const RN_CommandResult *result, void *userdata); // returns false if it failed, see rn_run_error, has to check is_ok because some programs use it for normal results
 
 typedef struct RN_Job RN_Job; // command that is running or waiting
 

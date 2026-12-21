@@ -128,6 +128,42 @@ rn.add_type {
 }
 
 rn.add_type {
+   name = "Picture", category = "Show", color = "green",
+
+   { number  = "Cells", default = 8, min = 1, max = 40 },
+   { display = "Picture", type = "image", width = 160, rows = 6 },
+
+   action = function(node)
+      -- an image is the content of an image file, BMP is easy to write: header, then 3 bytes (blue, green, red) for each pixel
+      local size, cells = 160, node.Cells
+      local data = {}
+      for y = 0, size - 1 do
+         for x = 0, size - 1 do
+            local is_even = (x * cells // size + y * cells // size) % 2 == 0
+            data[#data + 1] = is_even and "\72\214\248" or "\185\63\24"
+         end
+      end
+      data = table.concat(data) -- a line has to be a multiple of 4 bytes, with 160 pixels it is
+      return { Picture = string.pack("<c2I4I4I4 I4i4i4I2I2I4I4i4i4I4I4", "BM", 54 + #data, 0, 54, 40, size, size, 1, 24, 0, #data, 0, 0, 0, 0) .. data }
+   end
+}
+
+rn.add_type {
+   name = "Wait", category = "Show", color = "orange",
+
+   { number  = "Seconds", default = 3, min = 0, max = 60, step = 0.5 },
+   { bool    = "Fail" },
+   { display = "Result", width = 160 },
+
+   action = function(node)
+      -- the action waits here, but the window stays usable and Esc cancels it
+      local script = node.Fail and "sleep $0; echo 'This error is on purpose' >&2; exit 1" or "sleep $0; echo Waited $0 s"
+      local result = rn.execute { "sh", "-c", script, node.Seconds }
+      return { Result = result.output }
+   end
+}
+
+rn.add_type {
    name = "Error", category = "Show", color = "orange",
 
    { display = "Result" },
@@ -153,6 +189,8 @@ rn.run {
       { "sort",        "Sort",       480, 320 },
       { "join",        "Join",       660, 320 },
       { "show_text",   "ShowText",   920, 320 },
+      { "wait",        "Wait",       840,  60 },
+      { "picture",     "Picture",     40, 500 },
    },
    links = {
       { "three", "Number", "math",        "A" },

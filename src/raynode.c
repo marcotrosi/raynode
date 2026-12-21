@@ -2778,7 +2778,7 @@ static bool rn_graph_finish_job(RN_GraphData *data, int job_idx, RN_CommandResul
    run.type    = n ? rn_pool_get_type(job.pool, rn_pool_get_type_id(job.pool, n->type)) : NULL;
 
    bool is_ok = job.done ? job.done(&run, &result, job.userdata) : result.is_ok;
-   is_ok      = is_ok && result.is_ok && (data->error_text[0] == 0);
+   is_ok      = is_ok && !result.is_cancelled && (data->error_text[0] == 0); // done decides if a failed command is an error
    if (!is_ok)
    {
       rn_run_error(&run, "The command failed"); // only used if there is no error yet
