@@ -34,6 +34,8 @@ You can also copy the files from `src` into your project instead:
 | `raynode_app.c`, `raynode_app.h` | helper with the window, main loop, shortcuts, and opening and saving graphs | optional |
 | `raynode_command.c`, `raynode_command.h` | helper for nodes that start other programs | optional |
 
+The version is in `raynode.h`: `RN_VERSION` is a text like `"0.1.0"`, and `RN_VERSION_MAJOR`, `RN_VERSION_MINOR` and `RN_VERSION_PATCH` are numbers. Before 1.0.0 every new minor version can break your program, see [CHANGELOG.md](../CHANGELOG.md).
+
 raynode is developed on macOS. Linux should work, but it is not tested and the makefiles have to be adapted. On Windows, nodes can't start other programs yet.
 
 ## Your first nodes

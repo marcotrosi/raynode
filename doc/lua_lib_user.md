@@ -25,6 +25,8 @@ make install_lua PREFIX=/path/to/folder
 
 raylib is inside of `raynode.so`, so only Lua has to be installed to use it. The module is built for one version of Lua, the one whose headers were used.
 
+`rn.version` is the version of raynode, a text like `"0.1.0"`. Before 1.0.0 every new minor version can break your script, see [CHANGELOG.md](../CHANGELOG.md).
+
 raynode is developed on macOS. On other systems the makefile has to be adapted.
 
 ## Your first nodes

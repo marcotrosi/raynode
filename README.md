@@ -2,6 +2,8 @@
 
 Build your own node editor in C.
 
+> **Version 0.1.0: raynode is young, everything can break.** Names, functions and the graph file format can change with any release before 1.0.0. Pin the version you use, and see [CHANGELOG.md](CHANGELOG.md) for what changed.
+
 raynode is a small library based on [raylib](https://www.raylib.com), inspired by the nodes in Blender. You describe your nodes and what they do, raynode takes care of the rest: drawing, linking, editing, running and saving.
 
 ## What you get

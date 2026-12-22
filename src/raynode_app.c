@@ -150,7 +150,6 @@ int app_run(const App *app, int argc, char **argv)
          ClearBackground(dc.style->world_bg);
          BeginMode2D((Camera2D){.offset={gv->pan.x * dpi, gv->pan.y * dpi}, .zoom=gv->zoom * dpi});
             rn_graph_draw(&dc, gd);
-            /* rn_view_draw (&dc, gd); */
             rn_ui_draw   (&dc, gd);
          EndMode2D();
          DrawTextEx(st->font, message, (Vector2){10.0f, screen_height - 24.0f}, st->font_size, st->font_spacing, st->pin_label);

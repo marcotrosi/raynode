@@ -1073,6 +1073,8 @@ LUALIB_API int luaopen_raynode(lua_State *L) // <<<
    rn_lua.check_pool = rn_pool_new();
 
    luaL_newlib(L, functions);
+   lua_pushliteral(L, RN_VERSION);
+   lua_setfield(L, -2, "version");
 
    // frees the pool when Lua ends
    lua_newtable(L);

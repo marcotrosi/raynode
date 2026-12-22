@@ -3,6 +3,14 @@
 
 #include "raylib.h"
 
+// version <<<
+// before 1.0.0 every new minor version can break programs
+#define RN_VERSION_MAJOR 0
+#define RN_VERSION_MINOR 1
+#define RN_VERSION_PATCH 0
+#define RN_VERSION       "0.1.0"
+// >>>
+
 // defines <<<
 #define RN_NO_ID 0
 #define RN_DRAG_THRESHOLD 4.0f // screen pixels, below that it is a click
@@ -492,13 +500,6 @@ typedef struct
     RN_UIContext *ui;
     RN_Pool      *pool; // types for the menu and colors of custom pin types, can be NULL
 } RN_DrawContext;
-
-/* typedef struct */
-/* { */
-/*     RN_GraphData *graph; */
-/*     RN_GraphView *view;  */
-/*     RN_UIContext *ui;    */
-/* } RN_GraphEditor; */
 // >>>
 
 // prototypes <<<

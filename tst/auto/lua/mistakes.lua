@@ -110,6 +110,13 @@ for i = 1, 200 do
    collectgarbage()
 end
 
+-- version
+count = count + 1
+if not (type(rn.version) == "string" and rn.version:match("^%d+%.%d+%.%d+$")) then
+   failed_count = failed_count + 1
+   print("FAIL", "version", rn.version)
+end
+
 -- command text
 for _, case in ipairs { { {"ls", "-l"}, "ls -l" }, { {"a b", "it's", ""}, "a b 'it'\\''s' ''" }, { {"x", 1, 2.5}, "x 1 2.5" } } do
    local text = rn.get_command_text(case[1])
