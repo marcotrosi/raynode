@@ -284,6 +284,8 @@ make lib        # out/libraynode.a
 make lua        # out/raynode.so
 make tst        # out/test
 make examples   # out/imagemagick, out/ffmpeg
+make test       # the automated C tests, see below
+make test_lua   # the automated Lua tests, opens windows
 make cln        # removes out/
 ```
 
@@ -291,11 +293,39 @@ The paths of raylib and Lua are at the top of the makefile. `PREFIX` decides whe
 
 Before a change is finished:
 
+- `make test` and `make test_lua` pass.
 - No new warnings with `-Wall -Wextra`.
 - Build with `-fsanitize=address,undefined` and use the programs: open, edit, run, cancel with Esc, save and load a graph.
 - Try `out/test`, both examples and `tst/main.lua`, and compare the result with the commands they show.
 
-There are no automated tests in the repository yet.
+### Automated tests
+
+They are in `tst/auto/`, next to the demos `tst/main.c` and `tst/main.lua`, which are tried by hand.
+
+Each C test is a program that includes the `.c` files it tests, so it can use their static functions too. `test.h` has `CHECK(x)`, which prints only failed checks, and `test_finish`, which prints a summary and returns the number of failures as exit code. `make test` builds every test with `-fsanitize=address,undefined` into `out/tests/` and runs them one after the other.
+
+| File | What it tests |
+|------|---------------|
+| `test_links.c` | moving links to another pin, loops, the order of a run |
+| `test_types.c` | pools, types, nodes from types |
+| `test_run.c` | runs: order, inputs and outputs, parameters, errors of actions, selected end nodes |
+| `test_commands.c` | programs started by end nodes: order, results, errors, cancelling |
+| `test_previews.c` | previews: when they are updated, what they get, errors |
+| `test_files.c` | saving, loading, mistakes in files, 20000 damaged files |
+| `test_input.c` | mouse and keyboard, with `input_mock.h` instead of raylib's input functions |
+| `test_imagemagick.c` | every node of the ImageMagick example, by the pixels of the result |
+| `test_ffmpeg.c` | every node of the FFmpeg example, with `ffprobe` and frames of the result |
+
+The two example tests make files in a new folder under `$TMPDIR` and are skipped if `magick` or `ffmpeg` is not installed. The FFmpeg test also uses the ImageMagick example.
+
+The Lua tests are in `tst/auto/lua/`. `make test_lua` builds an own `out/tests/raynode.so` with two hooks:
+
+- `app_hook.h` goes into `raynode_app.c`: Cmd+R in frame 4, the window closes after frame 60 and the error of the last run is printed.
+- `escape_hook.h` goes into `raynode.c`: Escape after 1 s if `RAYNODE_TEST_ESCAPE` is set.
+
+`mistakes.lua` checks the messages for mistakes in types and example graphs, without a window. `run.lua` calls `actions.lua` and `execute.lua` once for each case, a few windows at the same time, and compares the printed error and log lines with what it expects. A new case is a line in its list.
+
+Not automated: how things look. Pictures of the window differ between machines, so the drawing is checked by hand.
 
 ## Known limits
 
