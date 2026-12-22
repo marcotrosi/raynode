@@ -39,7 +39,7 @@ make
 
 Press Cmd+R to run the graph.
 
-![screenrecording](./doc/raynode_screenrecording.mp4)
+https://github.com/user-attachments/assets/e4d03c3e-9bc4-45e4-8a87-d1b38dcf1d02
 
 raynode is developed on macOS and not tested on other systems yet.
 
