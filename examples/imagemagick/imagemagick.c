@@ -22,7 +22,7 @@ static bool            im_run_set_error(RN_Run *run, const RN_CommandResult *res
 
 static const char *    im_font_get_default(void);
 static char *          im_text_escape(const char *text);
-static RN_Id           im_pool_add_filter(RN_Pool *pool, const char *name, const char *label, const char *category, RN_Action action);
+static RN_Id           im_pool_add_filter(RN_Pool *pool, const char *name, const char *label, const char *category, RN_Color color, RN_Action action);
 static void            im_type_add_position(RN_Pool *pool, RN_Id type_id, int position);
 // >>>
 
@@ -478,12 +478,13 @@ static bool im_text_action(RN_Run *run) // <<<
 // >>>
 
 // types <<<
-static RN_Id im_pool_add_filter(RN_Pool *pool, const char *name, const char *label, const char *category, RN_Action action) // <<<
+static RN_Id im_pool_add_filter(RN_Pool *pool, const char *name, const char *label, const char *category, RN_Color color, RN_Action action) // <<<
 {
    // one image in, one image out
    RN_Id type_id = rn_pool_add_type(pool, name, label, category);
    rn_type_add_pin   (pool, type_id, "Image", RN_PIN_DIR_INPUT,  RN_PIN_IMAGE);
    rn_type_add_pin   (pool, type_id, "Image", RN_PIN_DIR_OUTPUT, RN_PIN_IMAGE);
+   rn_type_set_color (pool, type_id, color);
    rn_type_set_action(pool, type_id, action, NULL);
    return type_id;
 } // >>>
@@ -500,13 +501,18 @@ void im_pool_add_types(RN_Pool *pool) // <<<
 {
    rn_pool_set_free_value(pool, RN_PIN_IMAGE, cmd_args_free);
 
+   // the color of a header shows what a node does:
+   // blue loads, green shows or saves, teal = size, orange = color, purple = filter, pink = combine, yellow = draw
+
    // input/output <<<
    RN_Id load = rn_pool_add_type(pool, "Load", "Load Image", "Input/Output");
+   rn_type_set_color       (pool, load, RN_COLOR_BLUE);
    rn_type_add_pin         (pool, load, "Image", RN_PIN_DIR_OUTPUT, RN_PIN_IMAGE);
    rn_type_add_param_text  (pool, load, "File", "logo:"); // test image that is part of ImageMagick
    rn_type_set_action      (pool, load, im_load_action, NULL);
 
    RN_Id save = rn_pool_add_type(pool, "Save", "Save Image", "Input/Output");
+   rn_type_set_color       (pool, save, RN_COLOR_GREEN);
    rn_type_add_pin         (pool, save, "Image", RN_PIN_DIR_INPUT, RN_PIN_IMAGE);
    rn_type_add_param_text  (pool, save, "File", "out/output.png");
    rn_type_add_param_select(pool, save, "Format", im_formats, IM_COUNT(im_formats), 0);
@@ -515,60 +521,63 @@ void im_pool_add_types(RN_Pool *pool) // <<<
    rn_type_set_preview     (pool, save, "Command", im_save_preview);
 
    RN_Id view = rn_pool_add_type(pool, "View", "View Image", "Input/Output");
+   rn_type_set_color        (pool, view, RN_COLOR_GREEN);
    rn_type_add_pin          (pool, view, "Image", RN_PIN_DIR_INPUT, RN_PIN_IMAGE);
    rn_type_add_display_image(pool, view, "Preview", 240.0f, 8);
    rn_type_set_action       (pool, view, im_view_action, NULL);
 
    RN_Id info = rn_pool_add_type(pool, "Info", "Image Info", "Input/Output");
+   rn_type_set_color       (pool, info, RN_COLOR_GREEN);
    rn_type_add_pin         (pool, info, "Image", RN_PIN_DIR_INPUT, RN_PIN_IMAGE);
    rn_type_add_display_text(pool, info, "Info", 200.0f, 4);
    rn_type_set_action      (pool, info, im_info_action, NULL);
    // >>>
 
    // size <<<
-   RN_Id resize = im_pool_add_filter(pool, "Resize", NULL, "Size", im_resize_action);
+   RN_Id resize = im_pool_add_filter(pool, "Resize", NULL, "Size", RN_COLOR_TEAL, im_resize_action);
    rn_type_add_param_select(pool, resize, "Mode", im_resize_modes, IM_COUNT(im_resize_modes), IM_RESIZE_PERCENT);
    rn_type_add_param_number(pool, resize, "Percent", 50.0f, 1.0f, 1000.0f, 1.0f); // only for the mode with the same name
    rn_type_add_param_number(pool, resize, "Width",  800.0f, 1.0f, 20000.0f, 1.0f); // for all others
    rn_type_add_param_number(pool, resize, "Height", 600.0f, 1.0f, 20000.0f, 1.0f);
 
-   RN_Id crop = im_pool_add_filter(pool, "Crop", NULL, "Size", im_crop_action);
+   RN_Id crop = im_pool_add_filter(pool, "Crop", NULL, "Size", RN_COLOR_TEAL, im_crop_action);
    rn_type_add_param_number(pool, crop, "Width",  400.0f, 1.0f, 20000.0f, 1.0f);
    rn_type_add_param_number(pool, crop, "Height", 300.0f, 1.0f, 20000.0f, 1.0f);
    im_type_add_position    (pool, crop, IM_POSITION_CENTER);
 
-   RN_Id rotate = im_pool_add_filter(pool, "Rotate", NULL, "Size", im_rotate_action);
+   RN_Id rotate = im_pool_add_filter(pool, "Rotate", NULL, "Size", RN_COLOR_TEAL, im_rotate_action);
    rn_type_add_param_number(pool, rotate, "Angle", 90.0f, -180.0f, 180.0f, 1.0f);
 
-   RN_Id flip = im_pool_add_filter(pool, "Flip", NULL, "Size", im_flip_action);
+   RN_Id flip = im_pool_add_filter(pool, "Flip", NULL, "Size", RN_COLOR_TEAL, im_flip_action);
    rn_type_add_param_select(pool, flip, "Direction", im_flip_modes, IM_COUNT(im_flip_modes), IM_FLIP_HORIZONTAL);
    // >>>
 
    // color <<<
-   RN_Id brightness = im_pool_add_filter(pool, "Brightness", "Brightness/Contrast", "Color", im_brightness_action);
+   RN_Id brightness = im_pool_add_filter(pool, "Brightness", "Brightness/Contrast", "Color", RN_COLOR_ORANGE, im_brightness_action);
    rn_type_add_param_number(pool, brightness, "Brightness", 0.0f, -100.0f, 100.0f, 1.0f);
    rn_type_add_param_number(pool, brightness, "Contrast",   0.0f, -100.0f, 100.0f, 1.0f);
 
-   RN_Id modulate = im_pool_add_filter(pool, "Modulate", NULL, "Color", im_modulate_action);
+   RN_Id modulate = im_pool_add_filter(pool, "Modulate", NULL, "Color", RN_COLOR_ORANGE, im_modulate_action);
    rn_type_add_param_number(pool, modulate, "Brightness", 100.0f, 0.0f, 200.0f, 1.0f); // percent
    rn_type_add_param_number(pool, modulate, "Saturation", 100.0f, 0.0f, 200.0f, 1.0f);
    rn_type_add_param_number(pool, modulate, "Hue", 0.0f, -180.0f, 180.0f, 1.0f);       // degrees
 
-   (void)im_pool_add_filter(pool, "Grayscale", NULL, "Color", im_grayscale_action);
-   (void)im_pool_add_filter(pool, "Invert",    NULL, "Color", im_invert_action);
+   (void)im_pool_add_filter(pool, "Grayscale", NULL, "Color", RN_COLOR_ORANGE, im_grayscale_action);
+   (void)im_pool_add_filter(pool, "Invert",    NULL, "Color", RN_COLOR_ORANGE, im_invert_action);
    // >>>
 
    // filter <<<
-   RN_Id blur = im_pool_add_filter(pool, "Blur", NULL, "Filter", im_blur_action);
+   RN_Id blur = im_pool_add_filter(pool, "Blur", NULL, "Filter", RN_COLOR_PURPLE, im_blur_action);
    rn_type_add_param_number(pool, blur, "Radius", 5.0f, 0.0f, 100.0f, 1.0f);
 
-   RN_Id sharpen = im_pool_add_filter(pool, "Sharpen", NULL, "Filter", im_sharpen_action);
+   RN_Id sharpen = im_pool_add_filter(pool, "Sharpen", NULL, "Filter", RN_COLOR_PURPLE, im_sharpen_action);
    rn_type_add_param_number(pool, sharpen, "Radius", 1.0f, 0.0f, 20.0f, 0.1f);
    rn_type_add_param_number(pool, sharpen, "Amount", 1.0f, 0.0f, 10.0f, 0.1f);
    // >>>
 
    // combine and draw <<<
    RN_Id composite = rn_pool_add_type(pool, "Composite", NULL, "Combine");
+   rn_type_set_color       (pool, composite, RN_COLOR_PINK);
    rn_type_add_pin         (pool, composite, "Background", RN_PIN_DIR_INPUT,  RN_PIN_IMAGE);
    rn_type_add_pin         (pool, composite, "Image",      RN_PIN_DIR_OUTPUT, RN_PIN_IMAGE);
    rn_type_add_pin         (pool, composite, "Foreground", RN_PIN_DIR_INPUT,  RN_PIN_IMAGE);
@@ -577,7 +586,7 @@ void im_pool_add_types(RN_Pool *pool) // <<<
    im_type_add_position    (pool, composite, IM_POSITION_CENTER);
    rn_type_set_action      (pool, composite, im_composite_action, NULL);
 
-   RN_Id text = im_pool_add_filter(pool, "Text", "Draw Text", "Draw", im_text_action);
+   RN_Id text = im_pool_add_filter(pool, "Text", "Draw Text", "Draw", RN_COLOR_YELLOW, im_text_action);
    rn_type_add_param_text  (pool, text, "Text", "Text");
    rn_type_add_param_text  (pool, text, "Font", im_font_get_default());
    rn_type_add_param_number(pool, text, "Size", 48.0f, 1.0f, 2000.0f, 1.0f);

@@ -101,8 +101,8 @@ int app_run(const App *app, int argc, char **argv)
       bool is_menu_open = (ui->state == RN_UI_MENU); // Enter adds a node there
       rn_ui_update(&dc, gd);
 
-      bool command = IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-      bool shift   = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+      bool command = rn_ui_is_modifier_down(KEY_LEFT_SUPER) || rn_ui_is_modifier_down(KEY_LEFT_CONTROL);
+      bool shift   = rn_ui_is_modifier_down(KEY_LEFT_SHIFT);
       bool enter   = IsKeyPressed(KEY_ENTER)   || IsKeyPressed(KEY_KP_ENTER);
 
       // Cmd+S saves

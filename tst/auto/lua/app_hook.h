@@ -19,8 +19,8 @@ static bool test_should_close(RN_GraphData *graph) // <<<
    return true;
 } // >>>
 
-#define IsKeyPressed(k)      (((k) == KEY_R) && (test_frame == 4))
-#define IsKeyDown(k)         ((k) == KEY_LEFT_SUPER)
-#define WindowShouldClose()  test_should_close(gd)
+#define IsKeyPressed(k)           (((k) == KEY_R) && (test_frame == 4))
+#define rn_ui_is_modifier_down(k) ((k) == KEY_LEFT_SUPER)
+#define WindowShouldClose()       test_should_close(gd)
 
 // vim: fdm=marker fmr=<<<,>>>

@@ -279,7 +279,7 @@ int main(void)
       rn_view_update(&dc, gd);
       rn_ui_update(&dc, gd);
 
-      if ((IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_LEFT_CONTROL)) && IsKeyPressed(KEY_R))
+      if ((rn_ui_is_modifier_down(KEY_LEFT_SUPER) || rn_ui_is_modifier_down(KEY_LEFT_CONTROL)) && IsKeyPressed(KEY_R))
       {
          rn_ui_confirm_edit(&dc, gd); // in case a value is being typed
          rn_graph_run(gd, pool, gv);  // errors are shown at the node
