@@ -60,7 +60,7 @@ add_filter(
      { select = "Direction", items = {"Horizontal", "Vertical"} } },
    function(node) return node.Direction == "Horizontal" and "-flop" or "-flip" end)
 
-add_filter({ name = "Grayscale", category = "Color", color = "purple" }, function() return "-colorspace", "Gray" end)
+add_filter({ name = "Grayscale", category = "Color", color = "orange" }, function() return "-colorspace", "Gray" end)
 
 rn.add_type {
    name = "View", label = "View Image", category = "Input/Output", color = "green",

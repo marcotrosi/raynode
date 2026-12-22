@@ -509,6 +509,7 @@ extern void           rn_ui_update(RN_DrawContext *draw, RN_GraphData *data); //
 
 extern void           rn_ui_confirm_edit(RN_DrawContext *draw, RN_GraphData *data); // takes over the text that is typed at the moment, call it before saving or running
 extern void           rn_ui_reset(RN_UIContext *ui);                             // has to be called if another graph is used
+extern bool           rn_ui_is_modifier_down(int key);                            // KEY_LEFT_SHIFT, KEY_LEFT_CONTROL, KEY_LEFT_ALT or KEY_LEFT_SUPER, stands for the left and the right key
 
 extern RN_GraphView * rn_view_new(void);
 extern void           rn_view_free(RN_GraphView *view);

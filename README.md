@@ -1,3 +1,5 @@
+![raynode](./doc/raynode.jpg)
+
 # raynode
 
 Build your own node editor in C.
@@ -14,6 +16,8 @@ raynode is a small library based on [raylib](https://www.raylib.com), inspired b
 - Nodes that can start other programs in the background
 - Graphs saved as readable text files
 - Dark and light themes
+
+![screenshot](./doc/raynode_screenshot.jpg)
 
 ## What you can build with it
 
@@ -34,6 +38,8 @@ make
 ```
 
 Press Cmd+R to run the graph.
+
+https://github.com/user-attachments/assets/e4d03c3e-9bc4-45e4-8a87-d1b38dcf1d02
 
 raynode is developed on macOS and not tested on other systems yet.
 

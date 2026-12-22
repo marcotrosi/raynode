@@ -4,6 +4,10 @@
 #include "raymath.h"
 #include "rlgl.h"
 
+#if defined(__APPLE__)
+#include <CoreGraphics/CoreGraphics.h>
+#endif
+
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -1423,9 +1427,9 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
    draw->ui->param_hovered = rn_param_get_at_pos(draw, data, draw->ui->node_hovered, m);
    draw->ui->mouse_wheel  = GetMouseWheelMove();
 
-   bool multi = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-   bool shift = IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT);
-   bool alt   = IsKeyDown(KEY_LEFT_ALT)     || IsKeyDown(KEY_RIGHT_ALT);
+   bool multi = rn_ui_is_modifier_down(KEY_LEFT_CONTROL);
+   bool shift = rn_ui_is_modifier_down(KEY_LEFT_SHIFT);
+   bool alt   = rn_ui_is_modifier_down(KEY_LEFT_ALT);
 
    bool number_hovered = rn_param_is_number(data, draw->ui->param_hovered);
 
@@ -1781,7 +1785,7 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    if ((param->type == RN_PARAM_NUMBER) && draw->ui->is_mouse_dragged)
    {
-      bool fine = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+      bool fine = rn_ui_is_modifier_down(KEY_LEFT_SHIFT);
       if (fine != draw->ui->is_drag_fine)
       {
          // continue from here with the other speed, so the value doesn't jump
@@ -2012,8 +2016,8 @@ static void rn_ui_update_text(RN_DrawContext *draw, Rectangle rec, Vector2 m, bo
 {
    RN_UIContext *ui      = draw->ui;
    char         *text    = ui->text_buffer;
-   bool          shift   = IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT);
-   bool          command = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
+   bool          shift   = rn_ui_is_modifier_down(KEY_LEFT_SHIFT);
+   bool          command = rn_ui_is_modifier_down(KEY_LEFT_CONTROL) || rn_ui_is_modifier_down(KEY_LEFT_SUPER);
 
    // mouse <<<
    if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(m, rec))
@@ -2139,7 +2143,7 @@ static void rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
    }
    else if (IsKeyPressed(KEY_TAB))
    {
-      bool  shift   = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+      bool  shift   = rn_ui_is_modifier_down(KEY_LEFT_SHIFT);
       RN_Id next_id = rn_param_get_next_edit(data, param->id, shift ? -1 : 1);
       rn_ui_close_edit(draw, data, true);
       rn_ui_open_edit(draw, data, next_id);
@@ -4021,6 +4025,35 @@ void rn_ui_confirm_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
    {
       rn_ui_close_edit(draw, data, true);
    }
+} // >>>
+
+bool rn_ui_is_modifier_down(int key) // <<<
+{
+   // raylib misses the release of a key if the system takes over the keyboard, for example with Cmd+Shift+5 on macOS,
+   // then the key seems to be held until it is pressed again, so macOS is asked directly
+   // in the tests IsKeyDown is a macro, they don't ask the system
+#if defined(__APPLE__) && !defined(IsKeyDown)
+   if (!IsWindowFocused()) return false;
+
+   CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+   switch (key)
+   {
+      case KEY_LEFT_SHIFT:   return (flags & kCGEventFlagMaskShift)     != 0;
+      case KEY_LEFT_CONTROL: return (flags & kCGEventFlagMaskControl)   != 0;
+      case KEY_LEFT_ALT:     return (flags & kCGEventFlagMaskAlternate) != 0;
+      case KEY_LEFT_SUPER:   return (flags & kCGEventFlagMaskCommand)   != 0;
+      default:               return false;
+   }
+#else
+   switch (key)
+   {
+      case KEY_LEFT_SHIFT:   return IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT);
+      case KEY_LEFT_CONTROL: return IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+      case KEY_LEFT_ALT:     return IsKeyDown(KEY_LEFT_ALT)     || IsKeyDown(KEY_RIGHT_ALT);
+      case KEY_LEFT_SUPER:   return IsKeyDown(KEY_LEFT_SUPER)   || IsKeyDown(KEY_RIGHT_SUPER);
+      default:               return false;
+   }
+#endif
 } // >>>
 
 void rn_ui_reset(RN_UIContext *ui) // <<<
