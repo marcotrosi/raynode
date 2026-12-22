@@ -33,8 +33,8 @@ void cmd_args_free(void *args) // <<<
 void cmd_args_add(CMD_Args *args, const char *text) // <<<
 {
    args->args = realloc(args->args, sizeof(CMD_Arg) * (args->arg_count + 1));
-   args->args[args->arg_count++] = (CMD_Arg){ cmd_text_new("%s", text), args->next_break };
-   args->next_break = false;
+   args->args[args->arg_count++] = (CMD_Arg){ cmd_text_new("%s", text), args->has_break_after };
+   args->has_break_after = false;
 } // >>>
 
 void cmd_args_add_option(CMD_Args *args, const char *option, const char *value) // <<<
@@ -54,7 +54,7 @@ void cmd_args_add_args(CMD_Args *args, const CMD_Args *other) // <<<
 
 void cmd_args_add_break(CMD_Args *args) // <<<
 {
-   args->next_break = true;
+   args->has_break_after = true;
 } // >>>
 
 char * cmd_args_to_text(const CMD_Args *args, const char *program) // <<<

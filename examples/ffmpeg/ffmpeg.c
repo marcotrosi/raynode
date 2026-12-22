@@ -75,7 +75,7 @@ static void            ff_video_write_args(const FF_Video *video, CMD_Args *args
 static char *          ff_video_write_chains(const FF_Video *video, char (*names)[16]);
 
 static FF_Video *      ff_run_copy_input(RN_Run *run, const char *name);
-static bool            ff_run_error(RN_Run *run, const RN_CommandResult *result);
+static bool            ff_run_set_error(RN_Run *run, const RN_CommandResult *result);
 static void            ff_run_get_position(RN_Run *run, const char *outer_w, const char *inner_w, const char *outer_h, const char *inner_h, char *x, char *y, int size);
 static void            ff_position_write(int side, const char *outer, const char *inner, float offset, char *text, int size);
 static char *          ff_file_new_part(const char *file);
@@ -305,13 +305,13 @@ static FF_Video * ff_run_copy_input(RN_Run *run, const char *name) // <<<
    FF_Video *input = rn_run_get_input(run, name);
    if (!input)
    {
-      rn_run_error(run, TextFormat("%s is not connected", name));
+      rn_run_set_error(run, TextFormat("%s is not connected", name));
       return NULL;
    }
    return ff_video_copy(input);
 } // >>>
 
-static bool ff_run_error(RN_Run *run, const RN_CommandResult *result) // <<<
+static bool ff_run_set_error(RN_Run *run, const RN_CommandResult *result) // <<<
 {
    // FFmpeg writes many lines, find the one that helps
    const char *error  = result->error;
@@ -320,7 +320,7 @@ static bool ff_run_error(RN_Run *run, const RN_CommandResult *result) // <<<
 
    if (strstr(error, "matches no streams") && strstr(error, ":a'"))
    {
-      return rn_run_error(run, "The video has no sound, switch Audio off in Load Video");
+      return rn_run_set_error(run, "The video has no sound, switch Audio off in Load Video");
    }
    if (reason && file)
    {
@@ -328,7 +328,7 @@ static bool ff_run_error(RN_Run *run, const RN_CommandResult *result) // <<<
       file   += strlen("Error opening input file ");
       int file_length = strcspn(file, "\n");
       if ((file_length > 0) && (file[file_length - 1] == '.')) file_length--;
-      return rn_run_error(run, TextFormat("%.*s: %.*s", file_length, file, (int)strcspn(reason, "\n"), reason));
+      return rn_run_set_error(run, TextFormat("%.*s: %.*s", file_length, file, (int)strcspn(reason, "\n"), reason));
    }
 
    // the first line without the part of the program in brackets, e.g. [vf#0:0 @ 0xadcc4c000]
@@ -336,7 +336,7 @@ static bool ff_run_error(RN_Run *run, const RN_CommandResult *result) // <<<
    const char *end   = strstr(error, "] ");
    if ((error[0] == '[') && end && ((int)strcspn(error, "\n") > (int)(end - error))) start = end + 2;
    int length = strcspn(start, "\n");
-   return rn_run_error(run, (length > 0) ? TextFormat("%.*s", length, start) : "FFmpeg failed");
+   return rn_run_set_error(run, (length > 0) ? TextFormat("%.*s", length, start) : "FFmpeg failed");
 } // >>>
 
 static void ff_position_write(int side, const char *outer, const char *inner, float offset, char *text, int size) // <<<
@@ -370,7 +370,7 @@ static char * ff_file_new_part(const char *file) // <<<
 static bool ff_load_action(RN_Run *run) // <<<
 {
    const char *file = rn_run_get_text(run, "File");
-   if (file[0] == 0) return rn_run_error(run, "File is empty");
+   if (file[0] == 0) return rn_run_set_error(run, "File is empty");
 
    FF_Video *video  = ff_video_new();
    video->has_audio = rn_run_get_bool(run, "Audio");
@@ -391,7 +391,7 @@ static CMD_Args * ff_save_new_args(RN_Run *run, const char *file) // <<<
 
    if (error)
    {
-      rn_run_error(run, error);
+      rn_run_set_error(run, error);
       ff_video_free(video);
       return NULL;
    }
@@ -433,14 +433,14 @@ static bool ff_save_done(RN_Run *run, const RN_CommandResult *result, void *user
    if (!is_ok)
    {
       remove(part);
-      ff_run_error(run, result);
+      ff_run_set_error(run, result);
    }
    else
    {
 #if defined(_WIN32)
       remove(file); // rename doesn't replace files there
 #endif
-      if (rename(part, file) != 0) is_ok = rn_run_error(run, "Can't write the file");
+      if (rename(part, file) != 0) is_ok = rn_run_set_error(run, "Can't write the file");
    }
    free(part);
    free(file);
@@ -480,11 +480,11 @@ static bool ff_save_preview(RN_Run *run) // <<<
 static bool ff_view_done(RN_Run *run, const RN_CommandResult *result, void *userdata) // <<<
 {
    (void)userdata;
-   if (!result->is_ok)    return ff_run_error(run, result);
-   if (result->size == 0) return rn_run_error(run, "There is no frame at this time, the video is shorter");
+   if (!result->is_ok)    return ff_run_set_error(run, result);
+   if (result->size == 0) return rn_run_set_error(run, "There is no frame at this time, the video is shorter");
 
    Image preview = LoadImageFromMemory(".png", result->output, result->size);
-   if (!preview.data) return rn_run_error(run, "Can't read the result of FFmpeg");
+   if (!preview.data) return rn_run_set_error(run, "Can't read the result of FFmpeg");
    return rn_run_set_image(run, "Preview", preview);
 } // >>>
 
@@ -624,7 +624,7 @@ static bool ff_overlay_action(RN_Run *run) // <<<
    if (!foreground)
    {
       ff_video_free(video);
-      return rn_run_error(run, "Foreground is not connected");
+      return rn_run_set_error(run, "Foreground is not connected");
    }
 
    // the inputs of the foreground come after the ones of the background
@@ -679,8 +679,8 @@ static RN_Id ff_pool_add_filter(RN_Pool *pool, const char *name, const char *lab
 {
    // one video in, one video out
    RN_Id type_id = rn_pool_add_type(pool, name, label, "Video");
-   rn_type_add_pin   (pool, type_id, "Video", RN_PIN_INPUT,  RN_PIN_VIDEO);
-   rn_type_add_pin   (pool, type_id, "Video", RN_PIN_OUTPUT, RN_PIN_VIDEO);
+   rn_type_add_pin   (pool, type_id, "Video", RN_PIN_DIR_INPUT,  RN_PIN_VIDEO);
+   rn_type_add_pin   (pool, type_id, "Video", RN_PIN_DIR_OUTPUT, RN_PIN_VIDEO);
    rn_type_set_action(pool, type_id, action, NULL);
    return type_id;
 } // >>>
@@ -699,13 +699,13 @@ void ff_pool_add_types(RN_Pool *pool) // <<<
 
    // input/output <<<
    RN_Id load = rn_pool_add_type(pool, "LoadVideo", "Load Video", "Video");
-   rn_type_add_pin         (pool, load, "Video", RN_PIN_OUTPUT, RN_PIN_VIDEO);
+   rn_type_add_pin         (pool, load, "Video", RN_PIN_DIR_OUTPUT, RN_PIN_VIDEO);
    rn_type_add_param_text  (pool, load, "File", FF_TEST_FILE);
    rn_type_add_param_bool  (pool, load, "Audio", true);
    rn_type_set_action      (pool, load, ff_load_action, NULL);
 
    RN_Id save = rn_pool_add_type(pool, "SaveVideo", "Save Video", "Video");
-   rn_type_add_pin         (pool, save, "Video", RN_PIN_INPUT, RN_PIN_VIDEO);
+   rn_type_add_pin         (pool, save, "Video", RN_PIN_DIR_INPUT, RN_PIN_VIDEO);
    rn_type_add_param_text  (pool, save, "File", "out/output.mp4");
    rn_type_add_param_select(pool, save, "Codec", ff_codecs, FF_COUNT(ff_codecs), FF_CODEC_H264);
    rn_type_add_param_number(pool, save, "CRF", 23.0f, 0.0f, 51.0f, 1.0f); // quality, lower is better and bigger
@@ -714,7 +714,7 @@ void ff_pool_add_types(RN_Pool *pool) // <<<
    rn_type_set_preview     (pool, save, "Command", ff_save_preview);
 
    RN_Id view = rn_pool_add_type(pool, "ViewFrame", "View Frame", "Video");
-   rn_type_add_pin          (pool, view, "Video", RN_PIN_INPUT, RN_PIN_VIDEO);
+   rn_type_add_pin          (pool, view, "Video", RN_PIN_DIR_INPUT, RN_PIN_VIDEO);
    rn_type_add_param_number (pool, view, "Time", 0.0f, 0.0f, 36000.0f, 0.1f); // seconds
    rn_type_add_display_image(pool, view, "Preview", 240.0f, 6);
    rn_type_set_action       (pool, view, ff_view_action, NULL);
@@ -744,9 +744,9 @@ void ff_pool_add_types(RN_Pool *pool) // <<<
    ff_type_add_position    (pool, crop, FF_POSITION_CENTER);
 
    RN_Id overlay = rn_pool_add_type(pool, "Overlay", NULL, "Video");
-   rn_type_add_pin         (pool, overlay, "Background", RN_PIN_INPUT,  RN_PIN_VIDEO);
-   rn_type_add_pin         (pool, overlay, "Video",      RN_PIN_OUTPUT, RN_PIN_VIDEO);
-   rn_type_add_pin         (pool, overlay, "Foreground", RN_PIN_INPUT,  RN_PIN_VIDEO); // can also be an image
+   rn_type_add_pin         (pool, overlay, "Background", RN_PIN_DIR_INPUT,  RN_PIN_VIDEO);
+   rn_type_add_pin         (pool, overlay, "Video",      RN_PIN_DIR_OUTPUT, RN_PIN_VIDEO);
+   rn_type_add_pin         (pool, overlay, "Foreground", RN_PIN_DIR_INPUT,  RN_PIN_VIDEO); // can also be an image
    ff_type_add_position    (pool, overlay, FF_POSITION_BOTTOM_RIGHT);
    rn_type_add_param_select(pool, overlay, "Length", ff_lengths, FF_COUNT(ff_lengths), FF_LENGTH_LONGEST);
    rn_type_add_param_select(pool, overlay, "Audio",  ff_audios,  FF_COUNT(ff_audios),  FF_AUDIO_BACKGROUND);

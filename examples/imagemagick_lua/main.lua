@@ -89,7 +89,7 @@ rn.add_type {
    { display = "Command", width = 240, rows = 4, preview = function(node)
       local command, message = get_save_command(node)
       if not command then return nil, message end
-      return rn.command_text(command)
+      return rn.get_command_text(command)
    end },
 
    action = function(node)

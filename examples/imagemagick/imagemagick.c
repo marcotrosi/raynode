@@ -18,7 +18,7 @@
 static CMD_Args *      im_run_copy_input(RN_Run *run, const char *name);
 static const char *    im_run_get_gravity(RN_Run *run);
 static const char *    im_run_get_offset(RN_Run *run);
-static bool            im_run_error(RN_Run *run, const RN_CommandResult *result);
+static bool            im_run_set_error(RN_Run *run, const RN_CommandResult *result);
 
 static const char *    im_font_get_default(void);
 static char *          im_text_escape(const char *text);
@@ -54,7 +54,7 @@ static CMD_Args * im_run_copy_input(RN_Run *run, const char *name) // <<<
    CMD_Args *input = rn_run_get_input(run, name);
    if (!input)
    {
-      rn_run_error(run, TextFormat("%s is not connected", name));
+      rn_run_set_error(run, TextFormat("%s is not connected", name));
       return NULL;
    }
    return cmd_args_copy(input);
@@ -70,7 +70,7 @@ static const char * im_run_get_offset(RN_Run *run) // <<<
    return TextFormat("%+g%+g", rn_run_get_number(run, "X"), rn_run_get_number(run, "Y"));
 } // >>>
 
-static bool im_run_error(RN_Run *run, const RN_CommandResult *result) // <<<
+static bool im_run_set_error(RN_Run *run, const RN_CommandResult *result) // <<<
 {
    // first line without the position in the source code of ImageMagick
    char text[RN_ERROR_MAX];
@@ -78,7 +78,7 @@ static bool im_run_error(RN_Run *run, const RN_CommandResult *result) // <<<
    char *end = strstr(text, " @ ");
    if (end) *end = 0;
    text[strcspn(text, "\n")] = 0;
-   return rn_run_error(run, text[0] ? text : "ImageMagick failed");
+   return rn_run_set_error(run, text[0] ? text : "ImageMagick failed");
 } // >>>
 
 static const char * im_font_get_default(void) // <<<
@@ -130,7 +130,7 @@ static char * im_text_escape(const char *text) // <<<
 static bool im_load_action(RN_Run *run) // <<<
 {
    const char *file = rn_run_get_text(run, "File");
-   if (file[0] == 0) return rn_run_error(run, "File is empty");
+   if (file[0] == 0) return rn_run_set_error(run, "File is empty");
 
    // these can contain many images, all other nodes expect only one
    // another one can be chosen with the syntax of ImageMagick, e.g. movie.gif[3]
@@ -147,7 +147,7 @@ static bool im_load_action(RN_Run *run) // <<<
    return rn_run_set_output(run, "Image", command);
 } // >>>
 
-static CMD_Args * im_save_new_command(RN_Run *run, const char *suffix) // <<<
+static CMD_Args * im_save_new_args(RN_Run *run, const char *suffix) // <<<
 {
    CMD_Args *command = im_run_copy_input(run, "Image");
    if (!command) return NULL;
@@ -156,7 +156,7 @@ static CMD_Args * im_save_new_command(RN_Run *run, const char *suffix) // <<<
    int         format = rn_run_get_select(run, "Format");
    if (file[0] == 0)
    {
-      rn_run_error(run, "File is empty");
+      rn_run_set_error(run, "File is empty");
       cmd_args_free(command);
       return NULL;
    }
@@ -187,14 +187,14 @@ static bool im_save_done(RN_Run *run, const RN_CommandResult *result, void *user
    if (!is_ok)
    {
       remove(part);
-      im_run_error(run, result);
+      im_run_set_error(run, result);
    }
    else
    {
 #if defined(_WIN32)
       remove(file); // rename doesn't replace files there
 #endif
-      if (rename(part, file) != 0) is_ok = rn_run_error(run, "Can't write the file");
+      if (rename(part, file) != 0) is_ok = rn_run_set_error(run, "Can't write the file");
    }
    free(part);
    free(file);
@@ -204,7 +204,7 @@ static bool im_save_done(RN_Run *run, const RN_CommandResult *result, void *user
 static bool im_save_action(RN_Run *run) // <<<
 {
    // the file gets its real name when it is complete, so a cancelled run doesn't leave a broken file
-   CMD_Args *command = im_save_new_command(run, ".part");
+   CMD_Args *command = im_save_new_args(run, ".part");
    if (!command) return false;
 
    const char *file = rn_run_get_text(run, "File");
@@ -216,7 +216,7 @@ static bool im_save_action(RN_Run *run) // <<<
 
 static bool im_save_preview(RN_Run *run) // <<<
 {
-   CMD_Args *command = im_save_new_command(run, "");
+   CMD_Args *command = im_save_new_args(run, "");
    if (!command) return false;
 
    char *text  = cmd_args_to_text(command, "magick");
@@ -229,10 +229,10 @@ static bool im_save_preview(RN_Run *run) // <<<
 static bool im_view_done(RN_Run *run, const RN_CommandResult *result, void *userdata) // <<<
 {
    (void)userdata;
-   if (!result->is_ok) return im_run_error(run, result);
+   if (!result->is_ok) return im_run_set_error(run, result);
 
    Image preview = LoadImageFromMemory(".png", result->output, result->size);
-   if (!preview.data) return rn_run_error(run, "Can't read the result of ImageMagick");
+   if (!preview.data) return rn_run_set_error(run, "Can't read the result of ImageMagick");
    return rn_run_set_image(run, "Preview", preview);
 } // >>>
 
@@ -252,7 +252,7 @@ static bool im_view_action(RN_Run *run) // <<<
 static bool im_info_done(RN_Run *run, const RN_CommandResult *result, void *userdata) // <<<
 {
    (void)userdata;
-   if (!result->is_ok) return im_run_error(run, result);
+   if (!result->is_ok) return im_run_set_error(run, result);
    return rn_run_set_text(run, "Info", (const char *)result->output);
 } // >>>
 
@@ -482,8 +482,8 @@ static RN_Id im_pool_add_filter(RN_Pool *pool, const char *name, const char *lab
 {
    // one image in, one image out
    RN_Id type_id = rn_pool_add_type(pool, name, label, category);
-   rn_type_add_pin   (pool, type_id, "Image", RN_PIN_INPUT,  RN_PIN_IMAGE);
-   rn_type_add_pin   (pool, type_id, "Image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
+   rn_type_add_pin   (pool, type_id, "Image", RN_PIN_DIR_INPUT,  RN_PIN_IMAGE);
+   rn_type_add_pin   (pool, type_id, "Image", RN_PIN_DIR_OUTPUT, RN_PIN_IMAGE);
    rn_type_set_action(pool, type_id, action, NULL);
    return type_id;
 } // >>>
@@ -502,12 +502,12 @@ void im_pool_add_types(RN_Pool *pool) // <<<
 
    // input/output <<<
    RN_Id load = rn_pool_add_type(pool, "Load", "Load Image", "Input/Output");
-   rn_type_add_pin         (pool, load, "Image", RN_PIN_OUTPUT, RN_PIN_IMAGE);
+   rn_type_add_pin         (pool, load, "Image", RN_PIN_DIR_OUTPUT, RN_PIN_IMAGE);
    rn_type_add_param_text  (pool, load, "File", "logo:"); // test image that is part of ImageMagick
    rn_type_set_action      (pool, load, im_load_action, NULL);
 
    RN_Id save = rn_pool_add_type(pool, "Save", "Save Image", "Input/Output");
-   rn_type_add_pin         (pool, save, "Image", RN_PIN_INPUT, RN_PIN_IMAGE);
+   rn_type_add_pin         (pool, save, "Image", RN_PIN_DIR_INPUT, RN_PIN_IMAGE);
    rn_type_add_param_text  (pool, save, "File", "out/output.png");
    rn_type_add_param_select(pool, save, "Format", im_formats, IM_COUNT(im_formats), 0);
    rn_type_add_display_text(pool, save, "Command", 240.0f, 5);
@@ -515,12 +515,12 @@ void im_pool_add_types(RN_Pool *pool) // <<<
    rn_type_set_preview     (pool, save, "Command", im_save_preview);
 
    RN_Id view = rn_pool_add_type(pool, "View", "View Image", "Input/Output");
-   rn_type_add_pin          (pool, view, "Image", RN_PIN_INPUT, RN_PIN_IMAGE);
+   rn_type_add_pin          (pool, view, "Image", RN_PIN_DIR_INPUT, RN_PIN_IMAGE);
    rn_type_add_display_image(pool, view, "Preview", 240.0f, 8);
    rn_type_set_action       (pool, view, im_view_action, NULL);
 
    RN_Id info = rn_pool_add_type(pool, "Info", "Image Info", "Input/Output");
-   rn_type_add_pin         (pool, info, "Image", RN_PIN_INPUT, RN_PIN_IMAGE);
+   rn_type_add_pin         (pool, info, "Image", RN_PIN_DIR_INPUT, RN_PIN_IMAGE);
    rn_type_add_display_text(pool, info, "Info", 200.0f, 4);
    rn_type_set_action      (pool, info, im_info_action, NULL);
    // >>>
@@ -569,9 +569,9 @@ void im_pool_add_types(RN_Pool *pool) // <<<
 
    // combine and draw <<<
    RN_Id composite = rn_pool_add_type(pool, "Composite", NULL, "Combine");
-   rn_type_add_pin         (pool, composite, "Background", RN_PIN_INPUT,  RN_PIN_IMAGE);
-   rn_type_add_pin         (pool, composite, "Image",      RN_PIN_OUTPUT, RN_PIN_IMAGE);
-   rn_type_add_pin         (pool, composite, "Foreground", RN_PIN_INPUT,  RN_PIN_IMAGE);
+   rn_type_add_pin         (pool, composite, "Background", RN_PIN_DIR_INPUT,  RN_PIN_IMAGE);
+   rn_type_add_pin         (pool, composite, "Image",      RN_PIN_DIR_OUTPUT, RN_PIN_IMAGE);
+   rn_type_add_pin         (pool, composite, "Foreground", RN_PIN_DIR_INPUT,  RN_PIN_IMAGE);
    rn_type_add_param_select(pool, composite, "Blend", im_blends, IM_COUNT(im_blends), 0);
    rn_type_add_param_number(pool, composite, "Opacity", 100.0f, 0.0f, 100.0f, 1.0f);
    im_type_add_position    (pool, composite, IM_POSITION_CENTER);

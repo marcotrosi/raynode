@@ -43,7 +43,7 @@
 #define RN_PETROL    (Color){ 55, 125, 185, 255} // #377DB9 
 #define RN_SEA       (Color){ 86, 189, 189, 255} // #56BDBD 
 #define RN_EMERALD   (Color){ 86, 189, 134, 255} // #56BD86 
-#define RN_GRAS      (Color){ 85, 188,  82, 255} // #55BC52 
+#define RN_GRASS      (Color){ 85, 188,  82, 255} // #55BC52 
 #define RN_PEAR      (Color){154, 190,  58, 255} // #9ABE3A 
 #define RN_OLIVE     (Color){190, 184,  59, 255} // #BEB83B 
 #define RN_MUSTARD   (Color){183, 146,  48, 255} // #B79230 
@@ -99,8 +99,8 @@
 // enums <<<
 typedef enum
 {
-   RN_PIN_INPUT,
-   RN_PIN_OUTPUT
+   RN_PIN_DIR_INPUT,
+   RN_PIN_DIR_OUTPUT
 } RN_PinDirection;
 
 typedef enum
@@ -142,12 +142,12 @@ typedef enum
 
 typedef enum
 {
-   RN_OK = 0,
+   RN_LINK_OK = 0,
    RN_LINK_ERR_NO_PIN,
    RN_LINK_ERR_DIRECTION,
    RN_LINK_ERR_TYPE,
    RN_LINK_ERR_ALREADY_CONNECTED
-} RN_Error;
+} RN_LinkError;
 
 typedef enum
 {
@@ -254,7 +254,7 @@ typedef struct
 
 typedef struct RN_Run RN_Run; // passed to the action of a node, gives access to its inputs, params and outputs
 
-typedef bool (*RN_Action)(RN_Run *run);      // returns false if it failed, see rn_run_error
+typedef bool (*RN_Action)(RN_Run *run);      // returns false if it failed, see rn_run_set_error
 typedef void (*RN_FreeValue)(void *value);
 
 typedef struct
@@ -273,7 +273,7 @@ typedef struct
    const char          *error;        // stderr
 } RN_CommandResult;
 
-typedef bool (*RN_CommandDone)(RN_Run *run, const RN_CommandResult *result, void *userdata); // returns false if it failed, see rn_run_error, has to check is_ok because some programs use it for normal results
+typedef bool (*RN_CommandDone)(RN_Run *run, const RN_CommandResult *result, void *userdata); // returns false if it failed, see rn_run_set_error, has to check is_ok because some programs use it for normal results
 
 typedef struct RN_Job RN_Job; // command that is running or waiting
 
@@ -346,14 +346,14 @@ typedef struct
    float      mouse_wheel;
    double     mouse_last_click_time;
    Vector2    mouse_press_pos;
-   bool       mouse_dragged;         // moved further than RN_DRAG_THRESHOLD since press
+   bool       is_mouse_dragged;      // moved further than RN_DRAG_THRESHOLD since press
 
-   bool       mouse_press_multi;     // ctrl was down on press
+   bool       is_mouse_multi_press;  // ctrl was down on press
 
    RN_Id      node_hovered;
    RN_Id      node_clicked;
    RN_Id      node_last_clicked;
-   bool       node_was_selected;     // clicked node was already selected on press
+   bool       was_node_selected;     // clicked node was already selected on press
 
    RN_Id      pin_hovered;
    RN_Id      pin_clicked;
@@ -364,7 +364,7 @@ typedef struct
    RN_Id      param_hovered;
    RN_Id      param_clicked;
    float      param_start_value;     // number at the beginning of the drag
-   bool       param_drag_fine;       // shift was down in the last frame
+   bool       is_drag_fine;          // shift was down in the last frame
    int        item_hovered;          // item of the open dropdown, -1 if none
    RN_Id      param_copied;          // text display that was copied with a click
    double     param_copied_time;
@@ -383,7 +383,7 @@ typedef struct
    int        text_cursor;
    int        text_anchor;           // other end of the selection, same as cursor if nothing is selected
    int        text_scroll;           // first visible character
-   bool       text_dragged;          // selecting with the mouse
+   bool       is_text_dragged;       // selecting with the mouse
 
 
 } RN_UIContext;
@@ -583,7 +583,7 @@ extern bool         rn_run_start_command(RN_Run *run, const char **args, int arg
 
 extern void       * rn_run_get_userdata(RN_Run *run);
 extern RN_Id        rn_run_get_node_id(RN_Run *run);
-extern bool         rn_run_error(RN_Run *run, const char *text); // always returns false, so that an action can return it
+extern bool         rn_run_set_error(RN_Run *run, const char *text); // always returns false, so that an action can return it
 
 extern RN_Id  rn_graph_add_node_from_type(RN_GraphData *data, RN_Pool *pool, RN_Id type_id);
 extern RN_Id  rn_graph_add_node(RN_GraphData *data, const char *type, const char *label);

@@ -114,15 +114,15 @@ typedef struct
 // >>>
 
 // private prototypes <<<
-static inline RN_Id    rn_next_id(RN_GraphData *data);
-static        void     rn_draw_text(RN_DrawContext *draw, const char *text, Vector2 pos, Color color);
-static        float    rn_measure_text(RN_DrawContext *draw, const char *text);
+static inline RN_Id    rn_graph_get_new_id(RN_GraphData *data);
+static        void     rn_text_draw(RN_DrawContext *draw, const char *text, Vector2 pos, Color color);
+static        float    rn_text_measure(RN_DrawContext *draw, const char *text);
 
-static void            rn_view_select_node(RN_GraphView *view, RN_Id id, bool multi);
+static void            rn_view_select_node(RN_GraphView *view, RN_Id id, bool is_multi);
 static void            rn_view_deselect_node(RN_GraphView *view, RN_Id id);
 static void            rn_view_clear_selection(RN_GraphView *view);
-static bool            rn_view_node_is_selected(RN_GraphView *view, RN_Id id);
-static Vector2         rn_view_screen_to_world(RN_GraphView *view, Vector2 screen_pos);
+static bool            rn_view_is_node_selected(RN_GraphView *view, RN_Id id);
+static Vector2         rn_view_get_world_pos(RN_GraphView *view, Vector2 screen_pos);
 static Vector2         rn_view_get_pin_pos(RN_GraphView *view, RN_Id pin_id);
 static RN_NodeLayout * rn_view_get_node_layout(RN_GraphView *view, RN_Id node_id);
 static RN_PinLayout  * rn_view_get_pin_layout(RN_GraphView *view, RN_Id pin_id);
@@ -142,11 +142,11 @@ static void            rn_ui_draw_dropdown(RN_DrawContext *draw, RN_GraphData *d
 static void            rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data);
 static void            rn_ui_update_text(RN_DrawContext *draw, Rectangle rec, Vector2 m, bool is_number);
 static void            rn_ui_open_edit(RN_DrawContext *draw, RN_GraphData *data, RN_Id param_id);
-static void            rn_ui_close_edit(RN_DrawContext *draw, RN_GraphData *data, bool confirm);
+static void            rn_ui_close_edit(RN_DrawContext *draw, RN_GraphData *data, bool is_confirmed);
 static void            rn_ui_insert_text(RN_UIContext *ui, const char *text, bool is_number);
 static void            rn_ui_remove_selected_text(RN_UIContext *ui);
 static void            rn_ui_scroll_text(RN_DrawContext *draw, Rectangle value_rec);
-static int             rn_ui_text_at_pos(RN_DrawContext *draw, Rectangle value_rec, Vector2 pos);
+static int             rn_ui_get_cursor_at_pos(RN_DrawContext *draw, Rectangle value_rec, Vector2 pos);
 static void            rn_ui_draw_edit(RN_DrawContext *draw, Rectangle value_rec);
 
 static void            rn_ui_open_menu(RN_DrawContext *draw, Vector2 pos);
@@ -158,11 +158,11 @@ static Rectangle       rn_ui_calc_menu_row_rec(RN_DrawContext *draw, int row);
 static void            rn_ui_draw_menu(RN_DrawContext *draw);
 
 static bool            rn_text_contains(const char *text, const char *part);
-static int             rn_text_next(const char *text, int pos);
-static int             rn_text_prev(const char *text, int pos);
+static int             rn_text_get_next_char(const char *text, int pos);
+static int             rn_text_get_prev_char(const char *text, int pos);
 static char *          rn_text_copy(const char *text);
 static float           rn_text_measure_range(RN_DrawContext *draw, const char *text, int start, int end);
-static float           rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectangle rec, Color color, bool measure_only);
+static float           rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectangle rec, Color color, bool is_measure_only);
 static void            rn_text_draw_range(RN_DrawContext *draw, const char *text, int start, int end, Vector2 pos, Color color);
 
 static Rectangle       rn_ui_get_select_rec(RN_DrawContext *draw);
@@ -174,7 +174,7 @@ static RN_TypeItem *   rn_type_new_param(RN_Pool *pool, RN_Id type_id, const cha
 static RN_TypeItem *   rn_type_new_item(RN_NodeType *type);
 static void            rn_type_free_item(RN_TypeItem *item);
 
-static bool            rn_run_node(RN_Run *run, RN_Id node_id);
+static bool            rn_run_call_action(RN_Run *run, RN_Id node_id);
 static void            rn_run_init(RN_Run *run, RN_GraphData *data, RN_Pool *pool);
 static void            rn_run_free(RN_Run *run);
 static bool            rn_run_has_error(RN_Run *run);
@@ -188,12 +188,12 @@ static void            rn_job_kill(RN_Job *job);
 static unsigned char * rn_file_read(FILE *file, int *size);
 static void            rn_file_write_text(FILE *file, const char *text);
 static void            rn_file_write_number(FILE *file, float value);
-static bool            rn_file_next_line(RN_FileLine *line);
+static bool            rn_file_get_next_line(RN_FileLine *line);
 static void            rn_file_set_message(RN_FileLine *line, char *message, const char *text, bool is_error);
 static bool            rn_file_load_line(RN_FileLine *line, RN_FileGraph *graph, char *message);
 static bool            rn_file_load_param(RN_FileLine *line, RN_GraphData *data, RN_Id param_id);
 static RN_Id           rn_file_get_node_id(RN_FileGraph *graph, const char *number);
-static bool            rn_text_to_number(const char *text, float *value);
+static bool            rn_text_parse_number(const char *text, float *value);
 static bool            rn_run_is_end_node(RN_Run *run, RN_Node *n);
 static RN_Id           rn_run_get_param_id(RN_Run *run, const char *name, RN_ParamType type);
 
@@ -211,8 +211,7 @@ static void            rn_graph_raise_node(RN_GraphData *data, RN_Id node_id);
 static void            rn_graph_move_selected_nodes(RN_GraphData *data, RN_GraphView *view, Vector2 delta);
 static void            rn_graph_remove_selected_nodes(RN_GraphData *data, RN_GraphView *view);
 
-static int             rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir);
-static bool            rn_node_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *it);
+static bool            rn_node_get_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *it);
 static int             rn_node_count_rows(RN_GraphData *data, RN_Node *n);
 static float           rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n);
 static void            rn_node_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
@@ -226,13 +225,13 @@ static void            rn_node_draw_messages(RN_DrawContext *draw, RN_GraphData 
 static void            rn_node_draw_message(RN_DrawContext *draw, RN_Id node_id, const char *text, Color color);
 static void            rn_node_draw_body (RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout);
 static bool            rn_node_contains_pos(RN_Node *n, Vector2 pos);
-static RN_Id           rn_node_at_pos(RN_GraphData *data, Vector2 pos);
+static RN_Id           rn_node_get_at_pos(RN_GraphData *data, Vector2 pos);
 
 static bool            rn_pin_is_type_compatible(RN_PinType a, RN_PinType b);
 static bool            rn_pin_has_link(RN_GraphData *data, RN_Id pin_id);
 static bool            rn_pin_has_direction(RN_GraphData *data, RN_Id pin_id, RN_PinDirection dir);
 static RN_Id           rn_pin_get_link(RN_GraphData *data, RN_Id pin_id);
-static RN_Id           rn_pin_at_pos(RN_DrawContext *draw, RN_GraphData *data, Vector2 pos, float radius);
+static RN_Id           rn_pin_get_at_pos(RN_DrawContext *draw, RN_GraphData *data, Vector2 pos, float radius);
 static void            rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin *pin, RN_PinLayout *layout, int pin_idx);
 static Color           rn_pin_get_color(RN_DrawContext *draw, RN_PinType type);
 static void            rn_pin_draw(RN_DrawContext *draw, RN_Node *n, RN_Pin *p);
@@ -247,9 +246,9 @@ static void            rn_param_clear_display(RN_Param *param);
 static bool            rn_param_is_display(RN_Param *param);
 static void            rn_param_draw_display(RN_DrawContext *draw, RN_Param *param, Rectangle rec);
 static const char *    rn_param_format_number(RN_Param *param, float value);
-static float           rn_param_calc_drag(RN_Param *param, float start_value, float distance, bool fine);
+static float           rn_param_calc_drag(RN_Param *param, float start_value, float distance, bool is_fine);
 static bool            rn_param_is_number(RN_GraphData *data, RN_Id param_id);
-static RN_Id           rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos);
+static RN_Id           rn_param_get_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos);
 static RN_Id           rn_param_get_next_edit(RN_GraphData *data, RN_Id param_id, int direction);
 static Rectangle       rn_param_calc_item_rec(RN_DrawContext *draw, RN_Param *param, int item);
 static Rectangle       rn_param_calc_bar(RN_Param *param, Rectangle value_rec);
@@ -259,35 +258,21 @@ static void            rn_link_draw(RN_DrawContext *draw, RN_GraphData *data, RN
 // >>>
 
 // private functions <<<
-static inline RN_Id rn_next_id(RN_GraphData *data) // <<<
+static inline RN_Id rn_graph_get_new_id(RN_GraphData *data) // <<<
 {
    return data->next_id++;
 } // >>>
 
-void rn_draw_text(RN_DrawContext *draw, const char *text, Vector2 pos, Color color) // <<<
+static void rn_text_draw(RN_DrawContext *draw, const char *text, Vector2 pos, Color color) // <<<
 {
     DrawTextEx(draw->style->font, text, pos, draw->style->font_size, draw->style->font_spacing, color);
 } // >>>
 
-static float rn_measure_text(RN_DrawContext *draw, const char *text) // <<<
+static float rn_text_measure(RN_DrawContext *draw, const char *text) // <<<
 {
    if (!text) return 0.0f;
 
    return MeasureTextEx(draw->style->font, text, draw->style->font_size, draw->style->font_spacing).x;
-} // >>>
-
-static int rn_node_count_pins(RN_GraphData *data, RN_Node *n, RN_PinDirection dir) // <<<
-{
-   int count = 0;
-   for (int i = 0; i < data->pin_count; i++)
-   {
-      RN_Pin *p = &data->pins[i];
-      if (p->node_id == n->id && p->direction == dir)
-      {
-         count++;
-      }
-   }
-   return count;
 } // >>>
 
 static bool rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pin_id) // <<<
@@ -300,12 +285,12 @@ static bool rn_graph_can_link(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_pi
       return false;
    }
 
-   if (from->direction != RN_PIN_OUTPUT)
+   if (from->direction != RN_PIN_DIR_OUTPUT)
    {
       return false;
    }
 
-   if (to->direction != RN_PIN_INPUT)
+   if (to->direction != RN_PIN_DIR_INPUT)
    {
       return false;
    }
@@ -371,7 +356,7 @@ static RN_Id rn_graph_link_pins(RN_GraphData *data, RN_Id from_pin_id, RN_Id to_
    RN_Link *l = &data->links[data->link_count++];
 
    memset(l, 0, sizeof(*l));
-   l->id       = rn_next_id(data);
+   l->id       = rn_graph_get_new_id(data);
    l->from_pin = from_pin_id;
    l->to_pin   = to_pin_id;
    data->change_count++;
@@ -504,7 +489,7 @@ static RN_Param *rn_graph_new_param(RN_GraphData *data, RN_Id node_id, const cha
    RN_Param *param = &data->params[data->param_count++];
 
    memset(param, 0, sizeof(*param));
-   param->id      = rn_next_id(data);
+   param->id      = rn_graph_get_new_id(data);
    param->name    = name;
    param->type    = type;
    param->node_id = node_id;
@@ -525,7 +510,7 @@ static RN_Link *rn_graph_get_link(RN_GraphData *data, RN_Id link_id) // <<<
    return NULL;
 } // >>>
 
-static bool rn_node_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *it) // <<<
+static bool rn_node_get_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *it) // <<<
 {
    // pins and params share the id counter, so the smaller id was added first
    while (it->pin_idx   < data->pin_count   && data->pins[it->pin_idx].node_id     != n->id) it->pin_idx++;
@@ -543,7 +528,7 @@ static bool rn_node_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *i
    if (it->pin)
    {
       // consecutive pins share rows, the nth input is next to the nth output
-      bool is_input = (it->pin->direction == RN_PIN_INPUT);
+      bool is_input = (it->pin->direction == RN_PIN_DIR_INPUT);
       it->row       = is_input ? it->in_row++   : it->out_row++;
       it->pin_order = is_input ? it->in_order++ : it->out_order++;
       it->pin_idx++;
@@ -570,14 +555,14 @@ static bool rn_node_next_item(RN_GraphData *data, RN_Node *n, RN_ItemIterator *i
 static int rn_node_count_rows(RN_GraphData *data, RN_Node *n) // <<<
 {
    RN_ItemIterator it = {0};
-   while (rn_node_next_item(data, n, &it));
+   while (rn_node_get_next_item(data, n, &it));
    return it.row_count;
 } // >>>
 
 static float rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n) // <<<
 {
    // title, uses the bigger offset of the closed node so that the width doesn't change on toggle
-   float width = fmaxf(draw->style->node_min_width, RN_TITLE_X_CLOSED + rn_measure_text(draw, n->label) + RN_TITLE_X_OPEN);
+   float width = fmaxf(draw->style->node_min_width, RN_TITLE_X_CLOSED + rn_text_measure(draw, n->label) + RN_TITLE_X_OPEN);
 
    // widest row, left is an input or param label, right is an output label or param value
    int row_count = rn_node_count_rows(data, n);
@@ -587,22 +572,22 @@ static float rn_node_calc_width(RN_DrawContext *draw, RN_GraphData *data, RN_Nod
       float right_width = 0.0f;
 
       RN_ItemIterator it = {0};
-      while (rn_node_next_item(data, n, &it))
+      while (rn_node_get_next_item(data, n, &it))
       {
          if (it.row != row) continue;
 
          if (it.param)
          {
-            left_width  = rn_param_is_display(it.param) ? 0.0f : rn_measure_text(draw, it.param->name);
+            left_width  = rn_param_is_display(it.param) ? 0.0f : rn_text_measure(draw, it.param->name);
             right_width = rn_param_calc_value_width(draw, it.param);
          }
-         else if (it.pin->direction == RN_PIN_INPUT)
+         else if (it.pin->direction == RN_PIN_DIR_INPUT)
          {
-            left_width = rn_measure_text(draw, it.pin->name);
+            left_width = rn_text_measure(draw, it.pin->name);
          }
          else
          {
-            right_width = rn_measure_text(draw, it.pin->name);
+            right_width = rn_text_measure(draw, it.pin->name);
          }
       }
 
@@ -707,7 +692,7 @@ static void rn_node_draw_title(RN_DrawContext *draw, RN_GraphData *data, RN_Node
    Color   title_bg = rn_node_get_title_bg(draw, n);
    Vector2 text_pos = { layout->node_rec.x + layout->title_x, layout->node_rec.y + layout->title_y };
    DrawRectangleRounded(layout->node_rec, layout->node_roundness, layout->segments, title_bg);
-   rn_draw_text(draw, n->label, text_pos, rn_style_get_title_fg(draw->style, title_bg));
+   rn_text_draw(draw, n->label, text_pos, rn_style_get_title_fg(draw->style, title_bg));
 } // >>>
 
 static void rn_node_draw_body(RN_DrawContext *draw, RN_GraphData *data, RN_Node *n, RN_NodeLayout *layout) // <<<
@@ -726,7 +711,7 @@ static void rn_node_draw_body(RN_DrawContext *draw, RN_GraphData *data, RN_Node 
       border_color     = draw->style->node_running;
       border_thickness = draw->style->node_highlight_thickness;
    }
-   else if (rn_view_node_is_selected(draw->view, n->id))
+   else if (rn_view_is_node_selected(draw->view, n->id))
    {
       border_color     = draw->style->node_highlight;
       border_thickness = draw->style->node_highlight_thickness;
@@ -824,7 +809,7 @@ static bool rn_node_contains_pos(RN_Node *n, Vector2 pos) // <<<
    return (pos.x >= n->x) && (pos.x <= (n->x + n->width)) && (pos.y >= n->y) && (pos.y <= (n->y + n->height));
 } // >>>
 
-static RN_Id rn_node_at_pos(RN_GraphData *data, Vector2 pos) // <<<
+static RN_Id rn_node_get_at_pos(RN_GraphData *data, Vector2 pos) // <<<
 {
    RN_Node *n;
 
@@ -841,7 +826,7 @@ static RN_Id rn_node_at_pos(RN_GraphData *data, Vector2 pos) // <<<
    return RN_NO_ID;
 } // >>>
 
-static RN_Id rn_pin_at_pos(RN_DrawContext *draw, RN_GraphData *data, Vector2 pos, float radius) // <<<
+static RN_Id rn_pin_get_at_pos(RN_DrawContext *draw, RN_GraphData *data, Vector2 pos, float radius) // <<<
 {
    float r2 = radius * radius;
 
@@ -890,7 +875,7 @@ static void rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin 
       float y_offset = ((nl->node_rec.height - rows_h) * 0.5f) + nl->pin_spacing + (pin_idx * row_h) + draw->style->pin_radius;
 
       // Horizontal Math: Left side for inputs, right side for outputs
-      float x = (pin->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
+      float x = (pin->direction == RN_PIN_DIR_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
       layout->world_pos = (Vector2){ x, nl->node_rec.y + y_offset };
    }
    else
@@ -901,7 +886,7 @@ static void rn_pin_calc_layout(RN_DrawContext *draw, RN_GraphData *data, RN_Pin 
       float y_offset = nl->title_height + nl->pin_spacing + (pin_idx * row_h) + (draw->style->font_size * 0.5f);
 
       // Horizontal Math: Left side for inputs, right side for outputs
-      float x = (pin->direction == RN_PIN_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
+      float x = (pin->direction == RN_PIN_DIR_INPUT) ? (nl->node_rec.x) : (nl->node_rec.x + nl->node_rec.width);
       layout->world_pos = (Vector2){ x, nl->node_rec.y + y_offset };
    }
 
@@ -953,12 +938,12 @@ static void rn_pin_draw_label(RN_DrawContext *draw, RN_Pin *p, RN_PinLayout *lay
    Vector2 text_pos = { layout->world_pos.x + offset, layout->world_pos.y - (draw->style->font_size * 0.5f) };
 
    // inputs are left aligned, outputs right aligned
-   if (p->direction == RN_PIN_OUTPUT)
+   if (p->direction == RN_PIN_DIR_OUTPUT)
    {
-      text_pos.x = layout->world_pos.x - offset - rn_measure_text(draw, p->name);
+      text_pos.x = layout->world_pos.x - offset - rn_text_measure(draw, p->name);
    }
 
-   rn_draw_text(draw, p->name, text_pos, draw->style->pin_label);
+   rn_text_draw(draw, p->name, text_pos, draw->style->pin_label);
 } // >>>
 
 static bool rn_param_is_whole(RN_Param *param) // <<<
@@ -992,11 +977,11 @@ static const char * rn_param_format_number(RN_Param *param, float value) // <<<
    return TextFormat("%.*f", decimals, value);
 } // >>>
 
-static float rn_param_calc_drag(RN_Param *param, float start_value, float distance, bool fine) // <<<
+static float rn_param_calc_drag(RN_Param *param, float start_value, float distance, bool is_fine) // <<<
 {
    float steps = distance / RN_DRAG_STEP;
 
-   if (!fine)
+   if (!is_fine)
    {
       return start_value + (roundf(steps) * param->step);
    }
@@ -1022,7 +1007,7 @@ static float rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param) //
       float item_width = 0.0f;
       for (int i = 0; i < param->item_count; i++)
       {
-         item_width = fmaxf(item_width, rn_measure_text(draw, param->items[i]));
+         item_width = fmaxf(item_width, rn_text_measure(draw, param->items[i]));
       }
       return fmaxf(min_width, item_width + (RN_PARAM_PADDING * 3.0f) + RN_PARAM_ARROW_SIZE);
    }
@@ -1041,10 +1026,10 @@ static float rn_param_calc_value_width(RN_DrawContext *draw, RN_Param *param) //
    float padding = draw->style->pin_radius * 2.0f;
    if (!rn_param_is_whole(param))
    {
-      padding += rn_measure_text(draw, "0"); // space for the decimal of fine steps
+      padding += rn_text_measure(draw, "0"); // space for the decimal of fine steps
    }
-   float width   = fmaxf(rn_measure_text(draw, rn_param_format_number(param, param->min)),
-                         rn_measure_text(draw, rn_param_format_number(param, param->max)));
+   float width   = fmaxf(rn_text_measure(draw, rn_param_format_number(param, param->min)),
+                         rn_text_measure(draw, rn_param_format_number(param, param->max)));
    return Clamp(width + padding, min_width, min_width * 2.0f);
 } // >>>
 
@@ -1071,7 +1056,7 @@ static void rn_param_calc_layout(RN_DrawContext *draw, RN_Param *param, RN_NodeL
    }
 } // >>>
 
-static RN_Id rn_param_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos) // <<<
+static RN_Id rn_param_get_at_pos(RN_DrawContext *draw, RN_GraphData *data, RN_Id node_id, Vector2 pos) // <<<
 {
    RN_Node *n = rn_graph_get_node(data, node_id);
    if (!n || n->is_closed) return RN_NO_ID;
@@ -1127,8 +1112,8 @@ static Rectangle rn_param_calc_item_rec(RN_DrawContext *draw, RN_Param *param, i
    float     list_y      = rec.y + rec.height;
 
    // open to the top if there is not enough space below but more space above
-   float space_above = rec.y - rn_view_screen_to_world(draw->view, (Vector2){0.0f, 0.0f}).y;
-   float space_below = rn_view_screen_to_world(draw->view, (Vector2){0.0f, GetScreenHeight()}).y - list_y;
+   float space_above = rec.y - rn_view_get_world_pos(draw->view, (Vector2){0.0f, 0.0f}).y;
+   float space_below = rn_view_get_world_pos(draw->view, (Vector2){0.0f, GetScreenHeight()}).y - list_y;
    if ((space_below < list_height) && (space_above > space_below))
    {
       list_y = rec.y - list_height;
@@ -1229,11 +1214,11 @@ static void rn_param_draw_display(RN_DrawContext *draw, RN_Param *param, Rectang
    if ((draw->ui->param_copied == param->id) && (GetTime() - draw->ui->param_copied_time < RN_COPIED_TIME))
    {
       // label in the lower right corner
-      float     width = rn_measure_text(draw, "Copied") + (RN_PARAM_PADDING * 2.0f);
+      float     width = rn_text_measure(draw, "Copied") + (RN_PARAM_PADDING * 2.0f);
       Rectangle label = { rec.x + rec.width - width, rec.y + rec.height - draw->style->font_size - RN_PARAM_PADDING, width, draw->style->font_size + RN_PARAM_PADDING };
       DrawRectangleRec(label, draw->style->param_value_on);
       DrawRectangleLinesEx(rec, 1.0f, draw->style->param_value_on);
-      rn_draw_text(draw, "Copied", (Vector2){label.x + RN_PARAM_PADDING, label.y + (RN_PARAM_PADDING * 0.5f)}, draw->style->param_value_fg);
+      rn_text_draw(draw, "Copied", (Vector2){label.x + RN_PARAM_PADDING, label.y + (RN_PARAM_PADDING * 0.5f)}, draw->style->param_value_fg);
    }
 } // >>>
 
@@ -1275,11 +1260,11 @@ static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
    }
 
    Rectangle rec      = layout->value_rec;
-   Vector2   text_pos = { rec.x + ((rec.width - rn_measure_text(draw, text)) * 0.5f), rec.y + ((rec.height - draw->style->font_size) * 0.5f) };
+   Vector2   text_pos = { rec.x + ((rec.width - rn_text_measure(draw, text)) * 0.5f), rec.y + ((rec.height - draw->style->font_size) * 0.5f) };
 
    if (param->name)
    {
-      rn_draw_text(draw, param->name, layout->label_pos, draw->style->pin_label);
+      rn_text_draw(draw, param->name, layout->label_pos, draw->style->pin_label);
    }
    DrawRectangleRounded(rec, RN_PARAM_ROUNDNESS, 6, color);
 
@@ -1298,10 +1283,10 @@ static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
       text_pos.x   = rec.x + RN_PARAM_PADDING;
       if (rn_text_measure_range(draw, text, 0, length) > width)
       {
-         float dots = rn_measure_text(draw, "...") + draw->style->font_spacing;
-         while ((end > 0) && (rn_text_measure_range(draw, text, 0, end) + dots > width)) end = rn_text_prev(text, end);
+         float dots = rn_text_measure(draw, "...") + draw->style->font_spacing;
+         while ((end > 0) && (rn_text_measure_range(draw, text, 0, end) + dots > width)) end = rn_text_get_prev_char(text, end);
          float x = text_pos.x + rn_text_measure_range(draw, text, 0, end) + draw->style->font_spacing;
-         rn_draw_text(draw, "...", (Vector2){x, text_pos.y}, draw->style->param_value_fg);
+         rn_text_draw(draw, "...", (Vector2){x, text_pos.y}, draw->style->param_value_fg);
       }
       rn_text_draw_range(draw, text, 0, end, text_pos, draw->style->param_value_fg);
       return;
@@ -1319,12 +1304,12 @@ static void rn_param_draw(RN_DrawContext *draw, RN_Param *param) // <<<
       text_pos.x = rec.x + RN_PARAM_PADDING;
       DrawTriangle((Vector2){x, y}, (Vector2){x + (RN_PARAM_ARROW_SIZE * 0.5f), y + (RN_PARAM_ARROW_SIZE * 0.5f)}, (Vector2){x + RN_PARAM_ARROW_SIZE, y}, draw->style->param_value_fg);
    }
-   rn_draw_text(draw, text, text_pos, draw->style->param_value_fg);
+   rn_text_draw(draw, text, text_pos, draw->style->param_value_fg);
 } // >>>
 
-static void rn_view_select_node(RN_GraphView *view, RN_Id id, bool multi) // <<<
+static void rn_view_select_node(RN_GraphView *view, RN_Id id, bool is_multi) // <<<
 {
-   if (!multi)
+   if (!is_multi)
    {
       rn_view_clear_selection(view);
    }
@@ -1368,7 +1353,7 @@ static void rn_view_clear_selection(RN_GraphView *view) // <<<
    view->selection_count = 0;
 } // >>>
 
-static bool rn_view_node_is_selected(RN_GraphView *view, RN_Id id) // <<<
+static bool rn_view_is_node_selected(RN_GraphView *view, RN_Id id) // <<<
 {
    if (view->selection_count > 0)
    {
@@ -1383,7 +1368,7 @@ static bool rn_view_node_is_selected(RN_GraphView *view, RN_Id id) // <<<
    return false;
 } // >>>
 
-static Vector2 rn_view_screen_to_world(RN_GraphView *view, Vector2 screen_pos) // <<<
+static Vector2 rn_view_get_world_pos(RN_GraphView *view, Vector2 screen_pos) // <<<
 {
    // Convert Screen (Mouse) coordinates to World (Graph) coordinates
    return Vector2Scale(Vector2Subtract(screen_pos, view->pan), 1.0f / view->zoom);
@@ -1432,10 +1417,10 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    double now             = GetTime();
    Vector2 m_screen       = GetMousePosition();
-   Vector2 m              = rn_view_screen_to_world(draw->view, m_screen);
-   draw->ui->pin_hovered  = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
-   draw->ui->node_hovered = (draw->ui->pin_hovered == RN_NO_ID) ? rn_node_at_pos(data, m) : RN_NO_ID;
-   draw->ui->param_hovered = rn_param_at_pos(draw, data, draw->ui->node_hovered, m);
+   Vector2 m              = rn_view_get_world_pos(draw->view, m_screen);
+   draw->ui->pin_hovered  = rn_pin_get_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
+   draw->ui->node_hovered = (draw->ui->pin_hovered == RN_NO_ID) ? rn_node_get_at_pos(data, m) : RN_NO_ID;
+   draw->ui->param_hovered = rn_param_get_at_pos(draw, data, draw->ui->node_hovered, m);
    draw->ui->mouse_wheel  = GetMouseWheelMove();
 
    bool multi = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
@@ -1461,11 +1446,11 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
    {
       if (draw->ui->pin_hovered != RN_NO_ID)
       {
-         if (rn_pin_has_link(data, draw->ui->pin_hovered) && rn_pin_has_direction(data, draw->ui->pin_hovered, RN_PIN_INPUT))
+         if (rn_pin_has_link(data, draw->ui->pin_hovered) && rn_pin_has_direction(data, draw->ui->pin_hovered, RN_PIN_DIR_INPUT))
          {
             draw->ui->state = RN_UI_UNLINK;
          }
-         else if (rn_pin_has_direction(data, draw->ui->pin_hovered, RN_PIN_OUTPUT))
+         else if (rn_pin_has_direction(data, draw->ui->pin_hovered, RN_PIN_DIR_OUTPUT))
          {
             draw->ui->state = RN_UI_LINK;
          }
@@ -1487,11 +1472,11 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
          }
          else
          {
-            draw->ui->param_drag_fine   = shift;
+            draw->ui->is_drag_fine      = shift;
             draw->ui->param_clicked     = draw->ui->param_hovered;
             draw->ui->param_start_value = rn_param_get_number(data, draw->ui->param_hovered);
             draw->ui->mouse_press_pos   = m_screen;
-            draw->ui->mouse_dragged     = false;
+            draw->ui->is_mouse_dragged  = false;
             draw->ui->item_hovered      = -1;
             draw->ui->state             = (type == RN_PARAM_SELECT) ? RN_UI_DROPDOWN : RN_UI_PARAM;
          }
@@ -1509,9 +1494,9 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
             // SINGLE CLICK -> select and move node
             // if the node is already selected we don't know yet if it's a click or a
             // group drag, so the selection is updated on release
-            draw->ui->mouse_press_multi = multi;
-            draw->ui->node_was_selected = rn_view_node_is_selected(draw->view, draw->ui->node_hovered);
-            if (!draw->ui->node_was_selected)
+            draw->ui->is_mouse_multi_press = multi;
+            draw->ui->was_node_selected    = rn_view_is_node_selected(draw->view, draw->ui->node_hovered);
+            if (!draw->ui->was_node_selected)
             {
                rn_view_select_node(draw->view, draw->ui->node_hovered, multi);
             }
@@ -1520,7 +1505,7 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
             draw->ui->mouse_press_pos       = m_screen;
             draw->ui->mouse_prev_pos        = m_screen;
-            draw->ui->mouse_dragged         = false;
+            draw->ui->is_mouse_dragged      = false;
             draw->ui->node_clicked          = draw->ui->node_hovered;
             draw->ui->node_last_clicked     = multi ? RN_NO_ID : draw->ui->node_hovered;
             draw->ui->mouse_last_click_time = now;
@@ -1533,11 +1518,11 @@ static void rn_ui_update_idle(RN_DrawContext *draw, RN_GraphData *data) // <<<
          {
             rn_view_clear_selection(draw->view);
          }
-         draw->ui->mouse_press_multi = multi;
-         draw->ui->mouse_press_pos   = m_screen;
-         draw->ui->mouse_dragged     = false;
-         draw->ui->node_last_clicked = RN_NO_ID;
-         draw->ui->state             = RN_UI_SELECT;
+         draw->ui->is_mouse_multi_press = multi;
+         draw->ui->mouse_press_pos      = m_screen;
+         draw->ui->is_mouse_dragged     = false;
+         draw->ui->node_last_clicked    = RN_NO_ID;
+         draw->ui->state                = RN_UI_SELECT;
       }
    }
    else if (IsMouseButtonPressed(MOUSE_RIGHT_BUTTON))
@@ -1561,13 +1546,13 @@ static void rn_ui_update_move(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    Vector2 m = GetMousePosition();
 
-   if (!draw->ui->mouse_dragged && (Vector2Distance(m, draw->ui->mouse_press_pos) > RN_DRAG_THRESHOLD))
+   if (!draw->ui->is_mouse_dragged && (Vector2Distance(m, draw->ui->mouse_press_pos) > RN_DRAG_THRESHOLD))
    {
-      draw->ui->mouse_dragged     = true;
+      draw->ui->is_mouse_dragged  = true;
       draw->ui->node_last_clicked = RN_NO_ID; // a drag is not the first half of a double click
    }
 
-   if (draw->ui->mouse_dragged)
+   if (draw->ui->is_mouse_dragged)
    {
       // mouse_prev_pos is still the press position on the first drag frame, so the nodes catch up
       Vector2 delta = Vector2Subtract(m, draw->ui->mouse_prev_pos);
@@ -1580,9 +1565,9 @@ static void rn_ui_update_move(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
-      if (!draw->ui->mouse_dragged && draw->ui->node_was_selected)
+      if (!draw->ui->is_mouse_dragged && draw->ui->was_node_selected)
       {
-         if (draw->ui->mouse_press_multi)
+         if (draw->ui->is_mouse_multi_press)
          {
             rn_view_deselect_node(draw->view, draw->ui->node_clicked);
          }
@@ -1599,9 +1584,9 @@ static void rn_ui_update_move(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 static void rn_ui_update_link(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
-   Vector2 m = rn_view_screen_to_world(draw->view, GetMousePosition());
+   Vector2 m = rn_view_get_world_pos(draw->view, GetMousePosition());
    float hit_radius = (draw->style->font_size * 0.5f);
-   draw->ui->pin_hovered = rn_pin_at_pos(draw, data, m, hit_radius);
+   draw->ui->pin_hovered = rn_pin_get_at_pos(draw, data, m, hit_radius);
 
    // only snap to pins that accept the link
    if (!rn_graph_can_link(data, draw->ui->pin_clicked, draw->ui->pin_hovered))
@@ -1611,7 +1596,7 @@ static void rn_ui_update_link(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
-      RN_Id target_pin = rn_pin_at_pos(draw, data, m, hit_radius);
+      RN_Id target_pin = rn_pin_get_at_pos(draw, data, m, hit_radius);
 
       if (target_pin != RN_NO_ID)
       {
@@ -1625,8 +1610,8 @@ static void rn_ui_update_link(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 static void rn_ui_update_unlink(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
-   Vector2 m = rn_view_screen_to_world(draw->view, GetMousePosition());
-   draw->ui->pin_hovered = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
+   Vector2 m = rn_view_get_world_pos(draw->view, GetMousePosition());
+   draw->ui->pin_hovered = rn_pin_get_at_pos(draw, data, m, (draw->style->font_size * 0.5f));
 
    if (draw->ui->link_floating == RN_NO_ID)
    {
@@ -1652,13 +1637,13 @@ static void rn_ui_update_unlink(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
-      RN_Id release_target = rn_pin_at_pos(draw, data, m, (draw->style->font_size * 0.5f)); // releasing at background or in_pin
+      RN_Id release_target = rn_pin_get_at_pos(draw, data, m, (draw->style->font_size * 0.5f)); // releasing at background or in_pin
       RN_Id link_id        = draw->ui->link_floating;
 
       if (release_target == RN_NO_ID)
       {
          // only the background removes the link, on a node it stays where it was
-         if (rn_node_at_pos(data, m) == RN_NO_ID)
+         if (rn_node_get_at_pos(data, m) == RN_NO_ID)
          {
             rn_graph_remove_link(data, link_id);
          }
@@ -1695,12 +1680,12 @@ static void rn_ui_update_select(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    if (Vector2Distance(GetMousePosition(), draw->ui->mouse_press_pos) > RN_DRAG_THRESHOLD)
    {
-      draw->ui->mouse_dragged = true;
+      draw->ui->is_mouse_dragged = true;
    }
 
    if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
    {
-      if (draw->ui->mouse_dragged)
+      if (draw->ui->is_mouse_dragged)
       {
          Rectangle select_rec = rn_ui_get_select_rec(draw);
 
@@ -1721,8 +1706,8 @@ static void rn_ui_update_select(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 static Rectangle rn_ui_get_select_rec(RN_DrawContext *draw) // <<<
 {
-   Vector2 a = rn_view_screen_to_world(draw->view, draw->ui->mouse_press_pos);
-   Vector2 b = rn_view_screen_to_world(draw->view, GetMousePosition());
+   Vector2 a = rn_view_get_world_pos(draw->view, draw->ui->mouse_press_pos);
+   Vector2 b = rn_view_get_world_pos(draw->view, GetMousePosition());
 
    return (Rectangle){ fminf(a.x, b.x), fminf(a.y, b.y), fabsf(a.x - b.x), fabsf(a.y - b.y) };
 } // >>>
@@ -1730,7 +1715,7 @@ static Rectangle rn_ui_get_select_rec(RN_DrawContext *draw) // <<<
 static void rn_ui_update_zoom(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
    // Get where the mouse is in the world BEFORE zoom
-   Vector2 mouse_world = rn_view_screen_to_world(draw->view, GetMousePosition());
+   Vector2 mouse_world = rn_view_get_world_pos(draw->view, GetMousePosition());
 
    // Apply zoom
    draw->view->zoom += draw->ui->mouse_wheel * 0.1f;
@@ -1771,36 +1756,36 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
       return;
    }
 
-   if (!draw->ui->mouse_dragged && (Vector2Distance(m, draw->ui->mouse_press_pos) > RN_DRAG_THRESHOLD))
+   if (!draw->ui->is_mouse_dragged && (Vector2Distance(m, draw->ui->mouse_press_pos) > RN_DRAG_THRESHOLD))
    {
-      draw->ui->mouse_dragged  = true;
-      draw->ui->mouse_prev_pos = m; // count from here, so the value doesn't jump
+      draw->ui->is_mouse_dragged = true;
+      draw->ui->mouse_prev_pos   = m; // count from here, so the value doesn't jump
 
       if (rn_param_is_display(param))
       {
          // there is nothing to drag in a display, so move the node
-         draw->ui->node_was_selected = rn_view_node_is_selected(draw->view, param->node_id);
-         if (!draw->ui->node_was_selected)
+         draw->ui->was_node_selected = rn_view_is_node_selected(draw->view, param->node_id);
+         if (!draw->ui->was_node_selected)
          {
             rn_view_select_node(draw->view, param->node_id, false);
          }
-         draw->ui->mouse_press_multi = false;
-         draw->ui->mouse_prev_pos    = draw->ui->mouse_press_pos;
-         draw->ui->node_clicked      = param->node_id;
-         draw->ui->param_clicked     = RN_NO_ID;
-         draw->ui->state             = RN_UI_MOVE;
+         draw->ui->is_mouse_multi_press = false;
+         draw->ui->mouse_prev_pos       = draw->ui->mouse_press_pos;
+         draw->ui->node_clicked         = param->node_id;
+         draw->ui->param_clicked        = RN_NO_ID;
+         draw->ui->state                = RN_UI_MOVE;
          rn_ui_update_move(draw, data);
          return;
       }
    }
 
-   if ((param->type == RN_PARAM_NUMBER) && draw->ui->mouse_dragged)
+   if ((param->type == RN_PARAM_NUMBER) && draw->ui->is_mouse_dragged)
    {
       bool fine = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-      if (fine != draw->ui->param_drag_fine)
+      if (fine != draw->ui->is_drag_fine)
       {
          // continue from here with the other speed, so the value doesn't jump
-         draw->ui->param_drag_fine   = fine;
+         draw->ui->is_drag_fine      = fine;
          draw->ui->param_start_value = param->value_number;
          draw->ui->mouse_prev_pos    = m;
       }
@@ -1813,7 +1798,7 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
    {
       // like a button, releasing somewhere else does nothing
       RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, param->id);
-      if ((param->type == RN_PARAM_BOOL) && layout && CheckCollisionPointRec(rn_view_screen_to_world(draw->view, m), layout->value_rec))
+      if ((param->type == RN_PARAM_BOOL) && layout && CheckCollisionPointRec(rn_view_get_world_pos(draw->view, m), layout->value_rec))
       {
          rn_param_set_bool(data, param->id, !param->value_bool);
       }
@@ -1825,7 +1810,7 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
          draw->ui->param_copied_time = GetTime();
       }
 
-      if (!draw->ui->mouse_dragged && ((param->type == RN_PARAM_NUMBER) || (param->type == RN_PARAM_TEXT)))
+      if (!draw->ui->is_mouse_dragged && ((param->type == RN_PARAM_NUMBER) || (param->type == RN_PARAM_TEXT)))
       {
          rn_ui_open_edit(draw, data, param->id);
          return;
@@ -1838,7 +1823,7 @@ static void rn_ui_update_param(RN_DrawContext *draw, RN_GraphData *data) // <<<
 
 static void rn_ui_update_dropdown(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
-   Vector2   m     = rn_view_screen_to_world(draw->view, GetMousePosition());
+   Vector2   m     = rn_view_get_world_pos(draw->view, GetMousePosition());
    RN_Param *param = rn_graph_get_param(data, draw->ui->param_clicked);
    bool      close = !param || IsKeyPressed(KEY_ESCAPE);
 
@@ -1887,7 +1872,7 @@ static void rn_ui_draw_dropdown(RN_DrawContext *draw, RN_GraphData *data) // <<<
       Vector2   text_pos = { rec.x + RN_PARAM_PADDING, rec.y + ((rec.height - draw->style->font_size) * 0.5f) };
 
       DrawRectangleRec(rec, (i == item) ? draw->style->param_value_on : draw->style->param_value_bg);
-      rn_draw_text(draw, param->items[i], text_pos, draw->style->param_value_fg);
+      rn_text_draw(draw, param->items[i], text_pos, draw->style->param_value_fg);
    }
 
    Rectangle list_rec = rn_param_calc_item_rec(draw, param, 0);
@@ -1901,25 +1886,25 @@ static void rn_ui_open_edit(RN_DrawContext *draw, RN_GraphData *data, RN_Id para
    RN_Param     *param = rn_graph_get_param(data, param_id);
    if (!param) return;
 
-   ui->text_buffer[0] = 0;
-   ui->text_cursor    = 0;
-   ui->text_anchor    = 0;
-   ui->text_scroll    = 0;
-   ui->text_dragged   = false;
-   ui->param_clicked  = param_id;
-   ui->state          = RN_UI_EDIT;
+   ui->text_buffer[0]  = 0;
+   ui->text_cursor     = 0;
+   ui->text_anchor     = 0;
+   ui->text_scroll     = 0;
+   ui->is_text_dragged = false;
+   ui->param_clicked   = param_id;
+   ui->state           = RN_UI_EDIT;
 
    bool is_number = (param->type == RN_PARAM_NUMBER);
    rn_ui_insert_text(ui, is_number ? rn_param_format_number(param, param->value_number) : param->value_text, is_number);
    ui->text_anchor = 0; // everything is selected, so typing replaces it
 } // >>>
 
-static void rn_ui_close_edit(RN_DrawContext *draw, RN_GraphData *data, bool confirm) // <<<
+static void rn_ui_close_edit(RN_DrawContext *draw, RN_GraphData *data, bool is_confirmed) // <<<
 {
    RN_UIContext *ui    = draw->ui;
    RN_Param     *param = rn_graph_get_param(data, ui->param_clicked);
 
-   if (param && confirm)
+   if (param && is_confirmed)
    {
       if (param->type == RN_PARAM_TEXT)
       {
@@ -1959,7 +1944,7 @@ static void rn_ui_insert_text(RN_UIContext *ui, const char *text, bool is_number
    int length = strlen(ui->text_buffer);
    for (int i = 0; text[i] != 0;)
    {
-      int  next = rn_text_next(text, i);
+      int  next = rn_text_get_next_char(text, i);
       int  size = next - i;
       char c    = text[i];
 
@@ -1990,31 +1975,31 @@ static void rn_ui_scroll_text(RN_DrawContext *draw, Rectangle value_rec) // <<<
    if (ui->text_scroll > length) ui->text_scroll = length;
 
    // fill the free space on the right after removing text
-   while ((ui->text_scroll > 0) && (rn_text_measure_range(draw, ui->text_buffer, rn_text_prev(ui->text_buffer, ui->text_scroll), length) <= width))
+   while ((ui->text_scroll > 0) && (rn_text_measure_range(draw, ui->text_buffer, rn_text_get_prev_char(ui->text_buffer, ui->text_scroll), length) <= width))
    {
-      ui->text_scroll = rn_text_prev(ui->text_buffer, ui->text_scroll);
+      ui->text_scroll = rn_text_get_prev_char(ui->text_buffer, ui->text_scroll);
    }
 
    // keep the cursor visible
    if (ui->text_cursor < ui->text_scroll) ui->text_scroll = ui->text_cursor;
    while ((ui->text_scroll < ui->text_cursor) && (rn_text_measure_range(draw, ui->text_buffer, ui->text_scroll, ui->text_cursor) > width))
    {
-      ui->text_scroll = rn_text_next(ui->text_buffer, ui->text_scroll);
+      ui->text_scroll = rn_text_get_next_char(ui->text_buffer, ui->text_scroll);
    }
 } // >>>
 
-static int rn_ui_text_at_pos(RN_DrawContext *draw, Rectangle value_rec, Vector2 pos) // <<<
+static int rn_ui_get_cursor_at_pos(RN_DrawContext *draw, Rectangle value_rec, Vector2 pos) // <<<
 {
    const char *text = draw->ui->text_buffer;
    float       x    = pos.x - value_rec.x - RN_PARAM_PADDING;
    int         i    = draw->ui->text_scroll;
 
    // outside on the left, go one back so that the text scrolls while selecting
-   if (x < 0.0f) return rn_text_prev(text, i);
+   if (x < 0.0f) return rn_text_get_prev_char(text, i);
 
    while (text[i] != 0)
    {
-      int   next   = rn_text_next(text, i);
+      int   next   = rn_text_get_next_char(text, i);
       float left   = rn_text_measure_range(draw, text, draw->ui->text_scroll, i);
       float right  = rn_text_measure_range(draw, text, draw->ui->text_scroll, next);
       if (x < (left + right) * 0.5f) break;
@@ -2033,18 +2018,18 @@ static void rn_ui_update_text(RN_DrawContext *draw, Rectangle rec, Vector2 m, bo
    // mouse <<<
    if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(m, rec))
    {
-      ui->text_cursor  = rn_ui_text_at_pos(draw, rec, m);
-      ui->text_anchor  = shift ? ui->text_anchor : ui->text_cursor;
-      ui->text_dragged = true;
+      ui->text_cursor     = rn_ui_get_cursor_at_pos(draw, rec, m);
+      ui->text_anchor     = shift ? ui->text_anchor : ui->text_cursor;
+      ui->is_text_dragged = true;
    }
-   else if (ui->text_dragged)
+   else if (ui->is_text_dragged)
    {
-      ui->text_cursor = rn_ui_text_at_pos(draw, rec, m);
+      ui->text_cursor = rn_ui_get_cursor_at_pos(draw, rec, m);
    }
 
    if (!IsMouseButtonDown(MOUSE_LEFT_BUTTON))
    {
-      ui->text_dragged = false;
+      ui->is_text_dragged = false;
    }
    // >>>
 
@@ -2066,7 +2051,7 @@ static void rn_ui_update_text(RN_DrawContext *draw, Rectangle rec, Vector2 m, bo
    {
       if (ui->text_cursor == ui->text_anchor)
       {
-         ui->text_anchor = backspace ? rn_text_prev(text, ui->text_cursor) : rn_text_next(text, ui->text_cursor);
+         ui->text_anchor = backspace ? rn_text_get_prev_char(text, ui->text_cursor) : rn_text_get_next_char(text, ui->text_cursor);
       }
       rn_ui_remove_selected_text(ui);
    }
@@ -2089,7 +2074,7 @@ static void rn_ui_update_text(RN_DrawContext *draw, Rectangle rec, Vector2 m, bo
          bool cursor_is_left = (ui->text_cursor < ui->text_anchor);
          ui->text_cursor     = (left == cursor_is_left) ? ui->text_cursor : ui->text_anchor;
       }
-      else ui->text_cursor = left ? rn_text_prev(text, ui->text_cursor) : rn_text_next(text, ui->text_cursor);
+      else ui->text_cursor = left ? rn_text_get_prev_char(text, ui->text_cursor) : rn_text_get_next_char(text, ui->text_cursor);
 
       if (!shift) ui->text_anchor = ui->text_cursor;
    }
@@ -2123,7 +2108,7 @@ static void rn_ui_update_text(RN_DrawContext *draw, Rectangle rec, Vector2 m, bo
 
 static void rn_ui_update_edit(RN_DrawContext *draw, RN_GraphData *data) // <<<
 {
-   Vector2         m      = rn_view_screen_to_world(draw->view, GetMousePosition());
+   Vector2         m      = rn_view_get_world_pos(draw->view, GetMousePosition());
    RN_Param       *param  = rn_graph_get_param(data, draw->ui->param_clicked);
    RN_ParamLayout *layout = rn_view_get_param_layout(draw->view, draw->ui->param_clicked);
 
@@ -2171,7 +2156,7 @@ static void rn_ui_draw_edit(RN_DrawContext *draw, Rectangle value_rec) // <<<
    // visible part of the text
    int start = ui->text_scroll;
    int end   = start;
-   while ((text[end] != 0) && (rn_text_measure_range(draw, text, start, rn_text_next(text, end)) <= width)) end = rn_text_next(text, end);
+   while ((text[end] != 0) && (rn_text_measure_range(draw, text, start, rn_text_get_next_char(text, end)) <= width)) end = rn_text_get_next_char(text, end);
 
    // selection
    int select_start = (ui->text_cursor < ui->text_anchor) ? ui->text_cursor : ui->text_anchor;
@@ -2206,7 +2191,7 @@ static void rn_ui_open_menu(RN_DrawContext *draw, Vector2 pos) // <<<
    ui->text_cursor     = 0;
    ui->text_anchor     = 0;
    ui->text_scroll     = 0;
-   ui->text_dragged    = false;
+   ui->is_text_dragged = false;
    ui->mouse_press_pos = pos; // the new node is added here
    ui->mouse_prev_pos  = pos;
    ui->menu_scroll     = 0.0f;
@@ -2218,7 +2203,7 @@ static void rn_ui_open_menu(RN_DrawContext *draw, Vector2 pos) // <<<
    ui->menu_width = RN_MENU_WIDTH;
    for (int i = 0; i < ui->menu_row_count; i++)
    {
-      ui->menu_width = fmaxf(ui->menu_width, rn_measure_text(draw, ui->menu_rows[i].text) + (RN_MENU_PADDING * 5.0f));
+      ui->menu_width = fmaxf(ui->menu_width, rn_text_measure(draw, ui->menu_rows[i].text) + (RN_MENU_PADDING * 5.0f));
    }
 
    // keep the complete menu inside of the window
@@ -2372,7 +2357,7 @@ static void rn_ui_update_menu(RN_DrawContext *draw, RN_GraphData *data) // <<<
    if ((enter || clicked) && (ui->menu_row_selected >= 0) && (ui->menu_row_selected < ui->menu_row_count))
    {
       RN_Id node_id = rn_graph_add_node_from_type(data, draw->pool, ui->menu_rows[ui->menu_row_selected].type_id);
-      rn_node_set_pos(data, node_id, rn_view_screen_to_world(draw->view, ui->mouse_press_pos));
+      rn_node_set_pos(data, node_id, rn_view_get_world_pos(draw->view, ui->mouse_press_pos));
       rn_view_select_node(draw->view, node_id, false);
       ui->state = RN_UI_IDLE;
    }
@@ -2387,7 +2372,7 @@ static void rn_ui_draw_menu(RN_DrawContext *draw) // <<<
    Color         title_fg = Fade(fg, 0.6f);
 
    // we are inside of the camera, go back to screen coordinates
-   Vector2 origin = rn_view_screen_to_world(draw->view, (Vector2){0.0f, 0.0f});
+   Vector2 origin = rn_view_get_world_pos(draw->view, (Vector2){0.0f, 0.0f});
    rlPushMatrix();
    rlTranslatef(origin.x, origin.y, 0.0f);
    rlScalef(1.0f / draw->view->zoom, 1.0f / draw->view->zoom, 1.0f);
@@ -2399,7 +2384,7 @@ static void rn_ui_draw_menu(RN_DrawContext *draw) // <<<
    rn_ui_draw_edit(draw, text_rec);
    if (ui->text_buffer[0] == 0)
    {
-      rn_draw_text(draw, "Search", (Vector2){text_rec.x + RN_PARAM_PADDING, text_rec.y + (RN_MENU_PADDING * 0.5f)}, Fade(draw->style->param_value_fg, 0.5f));
+      rn_text_draw(draw, "Search", (Vector2){text_rec.x + RN_PARAM_PADDING, text_rec.y + (RN_MENU_PADDING * 0.5f)}, Fade(draw->style->param_value_fg, 0.5f));
    }
 
    for (int i = 0; (i < RN_MENU_ROWS) && (i + (int)ui->menu_scroll < ui->menu_row_count); i++)
@@ -2411,7 +2396,7 @@ static void rn_ui_draw_menu(RN_DrawContext *draw) // <<<
 
       if (menu_row->type_id == RN_NO_ID)
       {
-         rn_draw_text(draw, menu_row->text, text_pos, title_fg);
+         rn_text_draw(draw, menu_row->text, text_pos, title_fg);
          continue;
       }
 
@@ -2421,13 +2406,13 @@ static void rn_ui_draw_menu(RN_DrawContext *draw) // <<<
          DrawRectangleRounded(rec, RN_PARAM_ROUNDNESS, 6, draw->style->param_value_on);
       }
       text_pos.x += RN_MENU_PADDING * 2.0f;
-      rn_draw_text(draw, menu_row->text, text_pos, is_selected ? draw->style->param_value_fg : fg);
+      rn_text_draw(draw, menu_row->text, text_pos, is_selected ? draw->style->param_value_fg : fg);
    }
 
    if (ui->menu_row_count == 0)
    {
       Rectangle rec = rn_ui_calc_menu_row_rec(draw, 0);
-      rn_draw_text(draw, "Nothing found", (Vector2){rec.x + RN_MENU_PADDING, rec.y + (RN_MENU_PADDING * 0.5f)}, title_fg);
+      rn_text_draw(draw, "Nothing found", (Vector2){rec.x + RN_MENU_PADDING, rec.y + (RN_MENU_PADDING * 0.5f)}, title_fg);
    }
    else if (ui->menu_row_count > RN_MENU_ROWS)
    {
@@ -2454,7 +2439,7 @@ static bool rn_text_contains(const char *text, const char *part) // <<<
    }
 } // >>>
 
-static int rn_text_next(const char *text, int pos) // <<<
+static int rn_text_get_next_char(const char *text, int pos) // <<<
 {
    if (text[pos] == 0) return pos;
 
@@ -2464,7 +2449,7 @@ static int rn_text_next(const char *text, int pos) // <<<
    return pos;
 } // >>>
 
-static int rn_text_prev(const char *text, int pos) // <<<
+static int rn_text_get_prev_char(const char *text, int pos) // <<<
 {
    if (pos <= 0) return 0;
 
@@ -2473,7 +2458,7 @@ static int rn_text_prev(const char *text, int pos) // <<<
    return pos;
 } // >>>
 
-static bool rn_text_to_number(const char *text, float *value) // <<<
+static bool rn_text_parse_number(const char *text, float *value) // <<<
 {
    char  *end    = NULL;
    float  number = strtof(text, &end);
@@ -2501,19 +2486,19 @@ static float rn_text_measure_range(RN_DrawContext *draw, const char *text, int s
    float width = 0.0f;
    while (start < end)
    {
-      int  next         = rn_text_next(text, start);
+      int  next         = rn_text_get_next_char(text, start);
       char character[8] = {0};
       if (next - start < (int)sizeof(character))
       {
          memcpy(character, text + start, next - start);
-         width += rn_measure_text(draw, character) + draw->style->font_spacing;
+         width += rn_text_measure(draw, character) + draw->style->font_spacing;
       }
       start = next;
    }
    return width;
 } // >>>
 
-static float rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectangle rec, Color color, bool measure_only) // <<<
+static float rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectangle rec, Color color, bool is_measure_only) // <<<
 {
    // returns the height of the text, lines that don't fit into the height are not drawn
    float line_h = draw->style->font_size * 1.25f;
@@ -2528,7 +2513,7 @@ static float rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectan
 
       while ((text[end] != 0) && (text[end] != '\n'))
       {
-         int   next       = rn_text_next(text, end);
+         int   next       = rn_text_get_next_char(text, end);
          float char_width = rn_text_measure_range(draw, text, end, next);
          if ((width + char_width > rec.width) && (end > start))
          {
@@ -2544,14 +2529,14 @@ static float rn_text_draw_wrapped(RN_DrawContext *draw, const char *text, Rectan
       int  next_start = ((text[end] == '\n') || (text[end] == ' ')) ? end + 1 : end;
       bool is_cut     = (text[next_start] != 0) && (height + line_h + draw->style->font_size > rec.height);
 
-      if (!measure_only)
+      if (!is_measure_only)
       {
          if (is_cut)
          {
             // show that there is more
-            float dots = rn_measure_text(draw, "...") + draw->style->font_spacing;
-            while ((end > start) && (rn_text_measure_range(draw, text, start, end) + dots > rec.width)) end = rn_text_prev(text, end);
-            rn_draw_text(draw, "...", (Vector2){rec.x + rn_text_measure_range(draw, text, start, end), rec.y + height}, color);
+            float dots = rn_text_measure(draw, "...") + draw->style->font_spacing;
+            while ((end > start) && (rn_text_measure_range(draw, text, start, end) + dots > rec.width)) end = rn_text_get_prev_char(text, end);
+            rn_text_draw(draw, "...", (Vector2){rec.x + rn_text_measure_range(draw, text, start, end), rec.y + height}, color);
          }
          rn_text_draw_range(draw, text, start, end, (Vector2){rec.x, rec.y + height}, color);
       }
@@ -2569,7 +2554,7 @@ static void rn_text_draw_range(RN_DrawContext *draw, const char *text, int start
 
    memcpy(range, text + start, size);
    range[size] = 0;
-   rn_draw_text(draw, range, pos, color);
+   rn_text_draw(draw, range, pos, color);
 } // >>>
 
 static RN_NodeType * rn_pool_get_type(RN_Pool *pool, RN_Id type_id) // <<<
@@ -2693,7 +2678,7 @@ static void rn_run_mark_sources(RN_Run *run, const RN_Id *order, bool *is_needed
    }
 } // >>>
 
-static bool rn_run_node(RN_Run *run, RN_Id node_id) // <<<
+static bool rn_run_call_action(RN_Run *run, RN_Id node_id) // <<<
 {
    RN_GraphData *data = run->data;
    RN_Node      *n    = rn_graph_get_node(data, node_id);
@@ -2703,21 +2688,21 @@ static bool rn_run_node(RN_Run *run, RN_Id node_id) // <<<
 
    if (!run->type || !run->type->action)
    {
-      return rn_run_error(run, "This node has no action");
+      return rn_run_set_error(run, "This node has no action");
    }
 
    if (!run->type->action(run))
    {
-      return rn_run_error(run, "The action failed"); // only used if the action didn't set an error
+      return rn_run_set_error(run, "The action failed"); // only used if the action didn't set an error
    }
 
    // the next nodes would think that they are not linked
    for (int i = 0; i < data->pin_count; i++)
    {
       RN_Pin *p = &data->pins[i];
-      if ((p->node_id == node_id) && (p->direction == RN_PIN_OUTPUT) && rn_pin_has_link(data, p->id) && !run->has_output[i])
+      if ((p->node_id == node_id) && (p->direction == RN_PIN_DIR_OUTPUT) && rn_pin_has_link(data, p->id) && !run->has_output[i])
       {
-         return rn_run_error(run, TextFormat("The action didn't set the output \"%s\"", p->name));
+         return rn_run_set_error(run, TextFormat("The action didn't set the output \"%s\"", p->name));
       }
    }
 
@@ -2730,7 +2715,7 @@ static RN_Id rn_run_get_param_id(RN_Run *run, const char *name, RN_ParamType typ
    RN_Param *param    = rn_graph_get_param(run->data, param_id);
    if (!param || (param->type != type))
    {
-      rn_run_error(run, TextFormat("The action uses a parameter \"%s\" that doesn't exist or has another type", name ? name : ""));
+      rn_run_set_error(run, TextFormat("The action uses a parameter \"%s\" that doesn't exist or has another type", name ? name : ""));
       return RN_NO_ID;
    }
    return param_id;
@@ -2781,7 +2766,7 @@ static bool rn_graph_finish_job(RN_GraphData *data, int job_idx, RN_CommandResul
    is_ok      = is_ok && !result.is_cancelled && (data->error_text[0] == 0); // done decides if a failed command is an error
    if (!is_ok)
    {
-      rn_run_error(&run, "The command failed"); // only used if there is no error yet
+      rn_run_set_error(&run, "The command failed"); // only used if there is no error yet
    }
 
    free(output);
@@ -2859,7 +2844,7 @@ static void rn_file_write_number(FILE *file, float value) // <<<
    fputs(text, file);
 } // >>>
 
-static bool rn_file_next_line(RN_FileLine *line) // <<<
+static bool rn_file_get_next_line(RN_FileLine *line) // <<<
 {
    // splits the next line that is not empty into words, returns false at the end of the file
    line->word_count = 0;
@@ -2963,7 +2948,7 @@ static bool rn_file_load_param(RN_FileLine *line, RN_GraphData *data, RN_Id para
          return true;
 
       case RN_PARAM_NUMBER:
-         if (is_quoted || !rn_text_to_number(value, &number)) return false;
+         if (is_quoted || !rn_text_parse_number(value, &number)) return false;
          rn_param_set_number(data, param_id, number);
          return true;
 
@@ -2996,14 +2981,14 @@ static bool rn_file_load_line(RN_FileLine *line, RN_FileGraph *graph, char *mess
    int            count = line->is_valid ? line->word_count : 0;
    float          x = 0.0f, y = 0.0f, zoom = 1.0f;
 
-   if ((count == 4) && (strcmp(words[0], "view") == 0) && rn_text_to_number(words[1], &x) && rn_text_to_number(words[2], &y) && rn_text_to_number(words[3], &zoom))
+   if ((count == 4) && (strcmp(words[0], "view") == 0) && rn_text_parse_number(words[1], &x) && rn_text_parse_number(words[2], &y) && rn_text_parse_number(words[3], &zoom))
    {
       graph->pan  = (Vector2){x, y};
       graph->zoom = Clamp(zoom, RN_ZOOM_MIN, RN_ZOOM_MAX);
       return true;
    }
 
-   if (((count == 5) || ((count == 6) && (strcmp(words[5], "closed") == 0))) && (strcmp(words[0], "node") == 0) && (atoi(words[1]) > 0) && rn_text_to_number(words[3], &x) && rn_text_to_number(words[4], &y))
+   if (((count == 5) || ((count == 6) && (strcmp(words[5], "closed") == 0))) && (strcmp(words[0], "node") == 0) && (atoi(words[1]) > 0) && rn_text_parse_number(words[3], &x) && rn_text_parse_number(words[4], &y))
    {
       if (rn_file_get_node_id(graph, words[1]) != RN_NO_ID)
       {
@@ -3054,8 +3039,8 @@ static bool rn_file_load_line(RN_FileLine *line, RN_FileGraph *graph, char *mess
          return false;
       }
 
-      RN_Id from_pin_id = rn_node_get_pin_id(data, from_node_id, words[2], RN_PIN_OUTPUT);
-      RN_Id to_pin_id   = rn_node_get_pin_id(data, to_node_id,   words[4], RN_PIN_INPUT);
+      RN_Id from_pin_id = rn_node_get_pin_id(data, from_node_id, words[2], RN_PIN_DIR_OUTPUT);
+      RN_Id to_pin_id   = rn_node_get_pin_id(data, to_node_id,   words[4], RN_PIN_DIR_INPUT);
       if (rn_graph_add_link(data, from_pin_id, to_pin_id) == RN_NO_ID)
       {
          rn_file_set_message(line, message, TextFormat("Link from \"%s\" to \"%s\" is not possible, ignored", words[2], words[4]), false);
@@ -3445,7 +3430,7 @@ bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
 
    for (int i = 0; i < count; i++)
    {
-      if (rn_run_is_end_node(&run, rn_graph_get_node(data, order[i])) && (!only_selected || rn_view_node_is_selected(view, order[i])))
+      if (rn_run_is_end_node(&run, rn_graph_get_node(data, order[i])) && (!only_selected || rn_view_is_node_selected(view, order[i])))
       {
          is_needed[i] = true;
          has_end      = true;
@@ -3455,14 +3440,14 @@ bool rn_graph_run(RN_GraphData *data, RN_Pool *pool, RN_GraphView *view) // <<<
 
    if (!has_end)
    {
-      is_ok = rn_run_error(&run, "There is no node that can be run");
+      is_ok = rn_run_set_error(&run, "There is no node that can be run");
    }
 
    for (int i = 0; (i < count) && is_ok; i++)
    {
       if (is_needed[i])
       {
-         is_ok = rn_run_node(&run, order[i]);
+         is_ok = rn_run_call_action(&run, order[i]);
       }
    }
 
@@ -3535,7 +3520,7 @@ void rn_graph_update_previews(RN_GraphData *data, RN_Pool *pool) // <<<
       bool is_ok = (error_texts[i][0] == 0);
       if (is_ok && (n->pin_out_count > 0))
       {
-         is_ok = rn_run_node(&run, n->id);
+         is_ok = rn_run_call_action(&run, n->id);
       }
 
       RN_Param *param = (run.type && run.type->preview) ? rn_graph_get_param(data, rn_node_get_param_id(data, n->id, run.type->preview_name)) : NULL;
@@ -3544,7 +3529,7 @@ void rn_graph_update_previews(RN_GraphData *data, RN_Pool *pool) // <<<
          rn_param_clear_display(param);
          if (is_ok && !run.type->preview(&run))
          {
-            rn_run_error(&run, "The preview failed"); // only used if the preview didn't set an error
+            rn_run_set_error(&run, "The preview failed"); // only used if the preview didn't set an error
          }
       }
 
@@ -3629,7 +3614,7 @@ bool rn_run_start_command(RN_Run *run, const char **args, int arg_count, RN_Comm
    if (!run->outputs || run->is_preview || !n || (n->pin_out_count > 0) || !args || (arg_count <= 0))
    {
       // set the error first, done could set another one
-      rn_run_error(run, run->is_preview ? "A preview can't start a command" : "Only actions of nodes without outputs can start a command");
+      rn_run_set_error(run, run->is_preview ? "A preview can't start a command" : "Only actions of nodes without outputs can start a command");
       if (done)
       {
          (void)done(run, &(RN_CommandResult){ .is_cancelled = true, .output = (const unsigned char *)"", .error = "" }, userdata);
@@ -3666,14 +3651,14 @@ void * rn_run_get_input(RN_Run *run, const char *name) // <<<
 {
    if (!run->outputs)
    {
-      rn_run_error(run, "Inputs are not available after a command");
+      rn_run_set_error(run, "Inputs are not available after a command");
       return NULL;
    }
 
-   RN_Id pin_id = rn_node_get_pin_id(run->data, run->node_id, name, RN_PIN_INPUT);
+   RN_Id pin_id = rn_node_get_pin_id(run->data, run->node_id, name, RN_PIN_DIR_INPUT);
    if (pin_id == RN_NO_ID)
    {
-      rn_run_error(run, TextFormat("The action uses an input \"%s\" that doesn't exist", name ? name : ""));
+      rn_run_set_error(run, TextFormat("The action uses an input \"%s\" that doesn't exist", name ? name : ""));
       return NULL;
    }
 
@@ -3683,7 +3668,7 @@ void * rn_run_get_input(RN_Run *run, const char *name) // <<<
 
 bool rn_run_set_output(RN_Run *run, const char *name, void *value) // <<<
 {
-   RN_Pin *p = rn_graph_get_pin(run->data, rn_node_get_pin_id(run->data, run->node_id, name, RN_PIN_OUTPUT));
+   RN_Pin *p = rn_graph_get_pin(run->data, rn_node_get_pin_id(run->data, run->node_id, name, RN_PIN_DIR_OUTPUT));
    if (!p)
    {
       // only a pin knows how to free the value, so use another output if all of them agree
@@ -3692,7 +3677,7 @@ bool rn_run_set_output(RN_Run *run, const char *name, void *value) // <<<
       for (int i = 0; i < run->data->pin_count; i++)
       {
          RN_Pin *other = &run->data->pins[i];
-         if ((other->node_id != run->node_id) || (other->direction != RN_PIN_OUTPUT)) continue;
+         if ((other->node_id != run->node_id) || (other->direction != RN_PIN_DIR_OUTPUT)) continue;
 
          RN_FreeValue other_free_value = rn_pool_get_free_value(run->pool, other->type);
          if (free_value && (other_free_value != free_value)) is_unique = false;
@@ -3706,14 +3691,14 @@ bool rn_run_set_output(RN_Run *run, const char *name, void *value) // <<<
       }
       if (value && free_value && is_unique) free_value(value);
 
-      return rn_run_error(run, TextFormat("The action uses an output \"%s\" that doesn't exist", name ? name : ""));
+      return rn_run_set_error(run, TextFormat("The action uses an output \"%s\" that doesn't exist", name ? name : ""));
    }
 
    RN_FreeValue free_value = rn_pool_get_free_value(run->pool, p->type);
    if (!run->outputs)
    {
       if (value && free_value) free_value(value);
-      return rn_run_error(run, "Outputs can't be set after a command");
+      return rn_run_set_error(run, "Outputs can't be set after a command");
    }
 
    bool is_known = (value == NULL);
@@ -3779,7 +3764,7 @@ RN_Id rn_run_get_node_id(RN_Run *run) // <<<
    return run->node_id;
 } // >>>
 
-bool rn_run_error(RN_Run *run, const char *text) // <<<
+bool rn_run_set_error(RN_Run *run, const char *text) // <<<
 {
    RN_GraphData *data = run->data;
 
@@ -3975,7 +3960,7 @@ RN_GraphData * rn_graph_load(RN_Pool *pool, RN_GraphView *view, const char *file
    bool         is_ok = (graph.data != NULL);
 
    // the first line tells what it is
-   if (is_ok && ((strlen(text) != (size_t)size) || !rn_file_next_line(&line) || !line.is_valid || (line.word_count != 2) || (strcmp(line.words[0], "raynode") != 0) || (atoi(line.words[1]) <= 0)))
+   if (is_ok && ((strlen(text) != (size_t)size) || !rn_file_get_next_line(&line) || !line.is_valid || (line.word_count != 2) || (strcmp(line.words[0], "raynode") != 0) || (atoi(line.words[1]) <= 0)))
    {
       if (message) snprintf(message, RN_ERROR_MAX, "This is not a raynode file");
       is_ok = false;
@@ -3986,7 +3971,7 @@ RN_GraphData * rn_graph_load(RN_Pool *pool, RN_GraphView *view, const char *file
       is_ok = false;
    }
 
-   while (is_ok && rn_file_next_line(&line))
+   while (is_ok && rn_file_get_next_line(&line))
    {
       is_ok = rn_file_load_line(&line, &graph, message);
    }
@@ -4137,7 +4122,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_colors[RN_COLOR_RED]             = RN_CHERRY;
             st->pin_colors[RN_COLOR_ORANGE]          = RN_PUMPKIN;
             st->pin_colors[RN_COLOR_YELLOW]          = RN_HONEY;
-            st->pin_colors[RN_COLOR_GREEN]           = RN_GRAS;
+            st->pin_colors[RN_COLOR_GREEN]           = RN_GRASS;
             st->pin_colors[RN_COLOR_TEAL]            = RN_SEA;
             st->pin_colors[RN_COLOR_BLUE]            = RN_AZURE;
             st->pin_colors[RN_COLOR_PURPLE]          = RN_VIOLET;
@@ -4202,7 +4187,7 @@ RN_Style * rn_style_new(RN_Theme theme) // <<<
             st->pin_colors[RN_COLOR_RED]             = RN_CHERRY;
             st->pin_colors[RN_COLOR_ORANGE]          = RN_PUMPKIN;
             st->pin_colors[RN_COLOR_YELLOW]          = RN_HONEY;
-            st->pin_colors[RN_COLOR_GREEN]           = RN_GRAS;
+            st->pin_colors[RN_COLOR_GREEN]           = RN_GRASS;
             st->pin_colors[RN_COLOR_TEAL]            = RN_SEA;
             st->pin_colors[RN_COLOR_BLUE]            = RN_AZURE;
             st->pin_colors[RN_COLOR_PURPLE]          = RN_VIOLET;
@@ -4383,7 +4368,7 @@ RN_Id rn_graph_add_node(RN_GraphData *data, const char *type, const char *label)
    RN_Node *n = &data->nodes[data->node_count++];
 
    memset(n, 0, sizeof(*n));
-   n->id     = rn_next_id(data);
+   n->id     = rn_graph_get_new_id(data);
    data->change_count++;
    n->type   = type;
    n->label  = label;
@@ -4410,14 +4395,14 @@ RN_Id rn_node_add_pin(RN_GraphData *data, RN_Id node_id, const char *name, RN_Pi
    RN_Pin *p  = &data->pins[data->pin_count++];
 
    memset(p, 0, sizeof(*p));
-   p->id        = rn_next_id(data);
+   p->id        = rn_graph_get_new_id(data);
    data->change_count++;
    p->name      = name;
    p->direction = dir;
    p->type      = type;
    p->node_id   = n->id;
 
-   if (dir == RN_PIN_INPUT)
+   if (dir == RN_PIN_DIR_INPUT)
    {
       n->pin_in_count++;
    }
@@ -4760,7 +4745,7 @@ void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
    }
 
    // Draw the selection box
-   if (draw->ui->state == RN_UI_SELECT && draw->ui->mouse_dragged)
+   if (draw->ui->state == RN_UI_SELECT && draw->ui->is_mouse_dragged)
    {
       Rectangle select_rec = rn_ui_get_select_rec(draw);
       DrawRectangleRec(select_rec, Fade(draw->style->node_highlight, 0.1f));
@@ -4771,7 +4756,7 @@ void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
    if (draw->ui->state == RN_UI_LINK && draw->ui->pin_clicked != RN_NO_ID)
    {
       Vector2 start = rn_view_get_pin_pos(draw->view, draw->ui->pin_clicked);
-      Vector2 end   = rn_view_screen_to_world(draw->view, GetMousePosition());
+      Vector2 end   = rn_view_get_world_pos(draw->view, GetMousePosition());
 
       if(draw->ui->pin_hovered != RN_NO_ID)
       {
@@ -4783,7 +4768,7 @@ void rn_ui_draw(RN_DrawContext *draw, RN_GraphData *data) // <<<
    else if (draw->ui->state == RN_UI_UNLINK && draw->ui->pin_fixed != RN_NO_ID)
    {
       Vector2 start = rn_view_get_pin_pos(draw->view, draw->ui->pin_fixed);
-      Vector2 end   = rn_view_screen_to_world(draw->view, GetMousePosition());
+      Vector2 end   = rn_view_get_world_pos(draw->view, GetMousePosition());
 
       if(draw->ui->pin_hovered != RN_NO_ID)
       {
@@ -4948,7 +4933,7 @@ void rn_view_update(RN_DrawContext *draw, RN_GraphData *data) // <<<
       RN_Node         *n  = &data->nodes[i];
       RN_ItemIterator  it = {0};
 
-      while (rn_node_next_item(data, n, &it))
+      while (rn_node_get_next_item(data, n, &it))
       {
          if (it.pin)
          {

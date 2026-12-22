@@ -13,17 +13,17 @@ RN_Id app_add_node(RN_GraphData *gd, RN_Pool *pool, const char *type, float x, f
 
 void app_link_nodes(RN_GraphData *gd, RN_Id from, const char *output, RN_Id to, const char *input)
 {
-   (void)rn_graph_add_link(gd, rn_node_get_pin_id(gd, from, output, RN_PIN_OUTPUT), rn_node_get_pin_id(gd, to, input, RN_PIN_INPUT));
+   (void)rn_graph_add_link(gd, rn_node_get_pin_id(gd, from, output, RN_PIN_DIR_OUTPUT), rn_node_get_pin_id(gd, to, input, RN_PIN_DIR_INPUT));
 }
 
-static void set_file(const App *app, char *file, const char *name)
+static void app_set_graph_file(const App *app, char *file, const char *name)
 {
    snprintf(file, 1024, "%s", name);
    SetWindowTitle(TextFormat("%s - %s", app->title, GetFileName(file)));
 }
 
 // replaces the graph, it stays as it is if the file can't be loaded
-static bool open_graph(const App *app, RN_GraphData **gd, RN_DrawContext *dc, const char *name, char *file, char *message)
+static bool app_open_graph(const App *app, RN_GraphData **gd, RN_DrawContext *dc, const char *name, char *file, char *message)
 {
    char          text[RN_ERROR_MAX];
    RN_GraphData *loaded = rn_graph_load(dc->pool, dc->view, name, text);
@@ -37,18 +37,18 @@ static bool open_graph(const App *app, RN_GraphData **gd, RN_DrawContext *dc, co
    rn_graph_free(*gd);
    *gd = loaded;
 
-   set_file(app, file, name);
+   app_set_graph_file(app, file, name);
    snprintf(message, RN_ERROR_MAX, "%.180s", text[0] ? text : TextFormat("Opened %s", GetFileName(name)));
    return true;
 }
 
 int app_run(const App *app, int argc, char **argv)
 {
-   const int screenWidth  = 1200;
-   const int screenHeight = 800;
+   const int screen_width  = 1200;
+   const int screen_height = 800;
    /* SetConfigFlags(FLAG_MSAA_4X_HINT); */
    SetConfigFlags(FLAG_WINDOW_HIGHDPI);
-   InitWindow(screenWidth, screenHeight, app->title);
+   InitWindow(screen_width, screen_height, app->title);
    SetTargetFPS(30);
    SetExitKey(KEY_NULL); // Escape closes dropdowns and text fields or cancels a run, not the window
 
@@ -69,12 +69,12 @@ int app_run(const App *app, int argc, char **argv)
 
    if ((argc > 1) && FileExists(argv[1]))
    {
-      (void)open_graph(app, &gd, &dc, argv[1], file, message);
+      (void)app_open_graph(app, &gd, &dc, argv[1], file, message);
    }
    else
    {
       app->add_example(gd, pool);
-      if (argc > 1) set_file(app, file, argv[1]); // is created by the first Cmd+S
+      if (argc > 1) app_set_graph_file(app, file, argv[1]); // is created by the first Cmd+S
    }
    //--------------------------------------------------------------------------------------
 
@@ -90,7 +90,7 @@ int app_run(const App *app, int argc, char **argv)
          }
          else if (dropped.count > 0)
          {
-            (void)open_graph(app, &gd, &dc, dropped.paths[0], file, message);
+            (void)app_open_graph(app, &gd, &dc, dropped.paths[0], file, message);
          }
          UnloadDroppedFiles(dropped);
          message_time = 0.0;
@@ -98,7 +98,7 @@ int app_run(const App *app, int argc, char **argv)
 
       rn_view_update(&dc, gd);
 
-      bool menu_open = (ui->state == RN_UI_MENU); // Enter adds a node there
+      bool is_menu_open = (ui->state == RN_UI_MENU); // Enter adds a node there
       rn_ui_update(&dc, gd);
 
       bool command = IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
@@ -114,7 +114,7 @@ int app_run(const App *app, int argc, char **argv)
          for (int i = 1; file[0] == 0; i++)
          {
             const char *name = TextFormat("untitled-%d.graph", i);
-            if (!FileExists(name)) set_file(app, file, name);
+            if (!FileExists(name)) app_set_graph_file(app, file, name);
          }
          bool ok = rn_graph_save(gd, gv, file);
          snprintf(message, sizeof(message), ok ? "Saved %.200s" : "Can't save %.200s", file);
@@ -122,7 +122,7 @@ int app_run(const App *app, int argc, char **argv)
       }
 
       // Cmd+R or Shift+Enter runs the selected end nodes or all of them, after the update so that a text field is confirmed first
-      if (((command && IsKeyPressed(KEY_R)) || (shift && enter && !menu_open)) && !rn_graph_is_running(gd))
+      if (((command && IsKeyPressed(KEY_R)) || (shift && enter && !is_menu_open)) && !rn_graph_is_running(gd))
       {
          rn_ui_confirm_edit(&dc, gd);
          if (!rn_graph_run(gd, pool, gv))
@@ -153,7 +153,7 @@ int app_run(const App *app, int argc, char **argv)
             /* rn_view_draw (&dc, gd); */
             rn_ui_draw   (&dc, gd);
          EndMode2D();
-         DrawTextEx(st->font, message, (Vector2){10.0f, screenHeight - 24.0f}, st->font_size, st->font_spacing, st->pin_label);
+         DrawTextEx(st->font, message, (Vector2){10.0f, screen_height - 24.0f}, st->font_size, st->font_spacing, st->pin_label);
       EndDrawing();
    }
 

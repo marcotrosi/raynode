@@ -70,8 +70,8 @@ static bool math_action(RN_Run *run)
 {
    float *a = rn_run_get_input(run, "A");
    float *b = rn_run_get_input(run, "B");
-   if (!a) return rn_run_error(run, "A is not connected");
-   if (!b) return rn_run_error(run, "B is not connected");
+   if (!a) return rn_run_set_error(run, "A is not connected");
+   if (!b) return rn_run_set_error(run, "B is not connected");
 
    // index of the selected item
    switch (rn_run_get_select(run, "Operation"))
@@ -84,7 +84,7 @@ static bool math_action(RN_Run *run)
 static bool show_action(RN_Run *run)
 {
    float *number = rn_run_get_input(run, "Number");
-   if (!number) return rn_run_error(run, "Number is not connected");
+   if (!number) return rn_run_set_error(run, "Number is not connected");
    return rn_run_set_text(run, "Result", TextFormat("%g", *number));
 }
 
@@ -97,20 +97,20 @@ static void add_types(RN_Pool *pool)
 
    // name, label (NULL is the same as the name), category in the menu
    RN_Id number = rn_pool_add_type(pool, "Number", NULL, "Value");
-   rn_type_add_pin         (pool, number, "Number", RN_PIN_OUTPUT, RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, number, "Number", RN_PIN_DIR_OUTPUT, RN_PIN_NUMBER);
    rn_type_add_param_number(pool, number, "Value", 3.0f, -1000.0f, 1000.0f, 0.5f); // default, min, max, step
    rn_type_set_action      (pool, number, number_action, NULL);
 
    RN_Id math = rn_pool_add_type(pool, "Math", NULL, "Value");
-   rn_type_add_pin         (pool, math, "A",      RN_PIN_INPUT,  RN_PIN_NUMBER);
-   rn_type_add_pin         (pool, math, "B",      RN_PIN_INPUT,  RN_PIN_NUMBER);
-   rn_type_add_pin         (pool, math, "Number", RN_PIN_OUTPUT, RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, math, "A",      RN_PIN_DIR_INPUT,  RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, math, "B",      RN_PIN_DIR_INPUT,  RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, math, "Number", RN_PIN_DIR_OUTPUT, RN_PIN_NUMBER);
    rn_type_add_param_select(pool, math, "Operation", operations, 2, 1); // number of items, default
    rn_type_set_action      (pool, math, math_action, NULL);
 
    // no output, so this is an end node: a run starts here and calls everything it depends on
    RN_Id show = rn_pool_add_type(pool, "Show", "Show Number", "Show");
-   rn_type_add_pin         (pool, show, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, show, "Number", RN_PIN_DIR_INPUT, RN_PIN_NUMBER);
    rn_type_add_display_text(pool, show, "Result", 140.0f, 1); // width, rows
    rn_type_set_action      (pool, show, show_action, NULL);
 }
@@ -190,7 +190,7 @@ In your own window you can change what a name means, after `rn_style_new`:
 
 ## Rules for actions
 
-- Return `false` with `rn_run_error` if something is wrong. The run stops and the node shows the message.
+- Return `false` with `rn_run_set_error` if something is wrong. The run stops and the node shows the message.
 - Never change the value of an input, because other nodes can use the same one. Create a new value for the output.
 - Don't free inputs or outputs, raynode does it after the run.
 - All outputs with the same pin type need the same kind of value. In the example every `RN_PIN_NUMBER` is a `float` from `malloc`.
@@ -212,7 +212,7 @@ An end node can start a program in the background. The window stays usable, and 
 static bool count_done(RN_Run *run, const RN_CommandResult *result, void *userdata)
 {
    (void)userdata;
-   if (!result->is_ok) return rn_run_error(run, (result->error[0] != 0) ? result->error : "wc failed");
+   if (!result->is_ok) return rn_run_set_error(run, (result->error[0] != 0) ? result->error : "wc failed");
    return rn_run_set_text(run, "Result", (const char *)result->output);
 }
 

@@ -192,10 +192,10 @@ end
 - Only nodes without outputs can start a program, and only once per run. Several nodes start their programs one after the other.
 - If the run is cancelled, the action doesn't continue, but variables with `<close>` are closed.
 
-`rn.command_text` turns the same list into a text with the needed quotes, for example to show the command in a display:
+`rn.get_command_text` turns the same list into a text with the needed quotes, for example to show the command in a display:
 
 ```lua
-rn.command_text { "magick", "my photo.png", "-blur", "0x5", "out.png" }
+rn.get_command_text { "magick", "my photo.png", "-blur", "0x5", "out.png" }
 -- magick 'my photo.png' -blur 0x5 out.png
 ```
 

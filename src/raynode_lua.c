@@ -1,10 +1,10 @@
 // Lua module, local rn = require "raynode"
 //
-// rn.add_pin_type("mask", "pink")   own pin type, color is optional
-// rn.add_type { ... }               node type, see below
-// rn.run { ... }                    opens the window, returns when it is closed
-// rn.execute { "ls", "-l" }         only in actions, starts a program and returns its output, the window stays usable
-// rn.command_text { "ls", "-l" }    the same command as text with quotes, to show it
+// rn.add_pin_type("mask", "pink")       own pin type, color is optional
+// rn.add_type { ... }                   node type, see below
+// rn.run { ... }                        opens the window, returns when it is closed
+// rn.execute { "ls", "-l" }             only in actions, starts a program and returns its output, the window stays usable
+// rn.get_command_text { "ls", "-l" }    the same command as text with quotes, to show it
 //
 // The node types are described with tables. They are checked in add_type with a pool that is only there for this,
 // so that a mistake is reported with the line in the script. rn.run creates them again in the pool of the window.
@@ -27,13 +27,13 @@
 // structs <<<
 typedef enum
 {
-   RN_LUA_INPUT,
-   RN_LUA_OUTPUT,
-   RN_LUA_NUMBER,
-   RN_LUA_BOOL,
-   RN_LUA_SELECT,
-   RN_LUA_TEXT,
-   RN_LUA_DISPLAY,
+   RN_LUA_KIND_INPUT,
+   RN_LUA_KIND_OUTPUT,
+   RN_LUA_KIND_NUMBER,
+   RN_LUA_KIND_BOOL,
+   RN_LUA_KIND_SELECT,
+   RN_LUA_KIND_TEXT,
+   RN_LUA_KIND_DISPLAY,
    RN_LUA_KIND_COUNT
 } RN_LuaKind;
 
@@ -41,11 +41,11 @@ typedef struct
 {
    RN_LuaKind   kind;
    const char  *name;
-   RN_PinType   pin_type;   // RN_LUA_INPUT and RN_LUA_OUTPUT
-   bool         is_whole;   // RN_LUA_NUMBER, is an integer in Lua
-   const char **options;    // RN_LUA_SELECT
+   RN_PinType   pin_type;   // RN_LUA_KIND_INPUT and RN_LUA_KIND_OUTPUT
+   bool         is_whole;   // RN_LUA_KIND_NUMBER, is an integer in Lua
+   const char **options;    // RN_LUA_KIND_SELECT
    int          option_count;
-   bool         is_image;   // RN_LUA_DISPLAY
+   bool         is_image;   // RN_LUA_KIND_DISPLAY
 } RN_LuaItem;
 
 // userdata of a node type, all strings belong to the description of the type
@@ -109,7 +109,7 @@ static void         rn_lua_new_item(lua_State *L, RN_Pool *pool, RN_Id type_id, 
 static void         rn_lua_new_type(lua_State *L, RN_Pool *pool, int index);
 static void         rn_lua_new_example(lua_State *L, RN_GraphData *gd, RN_Pool *pool, int index);
 
-static int          rn_lua_missing_name(lua_State *L);
+static int          rn_lua_check_name(lua_State *L);
 static void         rn_lua_push_node(lua_State *L, RN_Run *run, RN_LuaType *type);
 static bool         rn_lua_check_result(lua_State *L, RN_Run *run, int status);
 static bool         rn_lua_set_display(lua_State *L, RN_Run *run, RN_LuaItem *item);
@@ -249,11 +249,11 @@ static void rn_lua_new_item(lua_State *L, RN_Pool *pool, RN_Id type_id, RN_LuaTy
    rn_lua_check_keys(L, index, where, keys[item->kind]);
 
    // what the action gets is in one table, and what it returns in another one
-   bool is_result = (item->kind == RN_LUA_OUTPUT) || (item->kind == RN_LUA_DISPLAY);
+   bool is_result = (item->kind == RN_LUA_KIND_OUTPUT) || (item->kind == RN_LUA_KIND_DISPLAY);
    for (int i = 0; i < type->item_count; i++)
    {
       RN_LuaItem *other = &type->items[i];
-      if ((is_result == ((other->kind == RN_LUA_OUTPUT) || (other->kind == RN_LUA_DISPLAY))) && (strcmp(other->name, item->name) == 0))
+      if ((is_result == ((other->kind == RN_LUA_KIND_OUTPUT) || (other->kind == RN_LUA_KIND_DISPLAY))) && (strcmp(other->name, item->name) == 0))
       {
          luaL_error(L, "%s: the name is used twice", where);
       }
@@ -262,17 +262,17 @@ static void rn_lua_new_item(lua_State *L, RN_Pool *pool, RN_Id type_id, RN_LuaTy
    bool is_ok = false;
    switch (item->kind)
    {
-      case RN_LUA_INPUT:
-      case RN_LUA_OUTPUT:
+      case RN_LUA_KIND_INPUT:
+      case RN_LUA_KIND_OUTPUT:
       {
          const char *name = rn_lua_get_text(L, index, where, "type", "any");
          item->pin_type   = rn_pool_get_pin_type(pool, name);
          if (item->pin_type == RN_PIN_UNKNOWN) luaL_error(L, "%s: unknown pin type '%s', see add_pin_type", where, name);
-         is_ok = rn_type_add_pin(pool, type_id, item->name, (item->kind == RN_LUA_INPUT) ? RN_PIN_INPUT : RN_PIN_OUTPUT, item->pin_type);
+         is_ok = rn_type_add_pin(pool, type_id, item->name, (item->kind == RN_LUA_KIND_INPUT) ? RN_PIN_DIR_INPUT : RN_PIN_DIR_OUTPUT, item->pin_type);
          break;
       }
 
-      case RN_LUA_NUMBER:
+      case RN_LUA_KIND_NUMBER:
       {
          float min   = rn_lua_get_number(L, index, where, "min",  0.0f);
          float max   = rn_lua_get_number(L, index, where, "max",  fmaxf(min, 100.0f));
@@ -286,7 +286,7 @@ static void rn_lua_new_item(lua_State *L, RN_Pool *pool, RN_Id type_id, RN_LuaTy
          break;
       }
 
-      case RN_LUA_BOOL:
+      case RN_LUA_KIND_BOOL:
       {
          int value_type = lua_getfield(L, index, "default");
          if ((value_type != LUA_TNIL) && (value_type != LUA_TBOOLEAN)) luaL_error(L, "%s: 'default' has to be true or false", where);
@@ -295,7 +295,7 @@ static void rn_lua_new_item(lua_State *L, RN_Pool *pool, RN_Id type_id, RN_LuaTy
          break;
       }
 
-      case RN_LUA_SELECT:
+      case RN_LUA_KIND_SELECT:
       {
          if (lua_getfield(L, index, "items") != LUA_TTABLE) luaL_error(L, "%s: 'items' has to be a list of strings", where);
          item->option_count = (int)lua_rawlen(L, -1);
@@ -319,7 +319,7 @@ static void rn_lua_new_item(lua_State *L, RN_Pool *pool, RN_Id type_id, RN_LuaTy
          break;
       }
 
-      case RN_LUA_TEXT:
+      case RN_LUA_KIND_TEXT:
          is_ok = rn_type_add_param_text(pool, type_id, item->name, rn_lua_get_text(L, index, where, "default", ""));
          break;
 
@@ -402,11 +402,11 @@ static void rn_lua_new_type(lua_State *L, RN_Pool *pool, int index) // <<<
    lua_newtable(L);
    for (int i = 0; i < type->item_count; i++)
    {
-      if ((type->items[i].kind == RN_LUA_OUTPUT) || (type->items[i].kind == RN_LUA_DISPLAY)) continue;
+      if ((type->items[i].kind == RN_LUA_KIND_OUTPUT) || (type->items[i].kind == RN_LUA_KIND_DISPLAY)) continue;
       lua_pushboolean(L, true);
       lua_setfield(L, -2, type->items[i].name);
    }
-   lua_pushcclosure(L, rn_lua_missing_name, 1);
+   lua_pushcclosure(L, rn_lua_check_name, 1);
    lua_setfield(L, -2, "__index");
    type->meta = rn_lua_keep(L);
 
@@ -505,8 +505,8 @@ static void rn_lua_new_example(lua_State *L, RN_GraphData *gd, RN_Pool *pool, in
       if (lua_getfield(L, ids, from) == LUA_TNIL) luaL_error(L, "link %d: there is no node '%s'", i, from);
       if (lua_getfield(L, ids, to)   == LUA_TNIL) luaL_error(L, "link %d: there is no node '%s'", i, to);
 
-      RN_Id from_pin = rn_node_get_pin_id(gd, (RN_Id)lua_tointeger(L, -2), output, RN_PIN_OUTPUT);
-      RN_Id to_pin   = rn_node_get_pin_id(gd, (RN_Id)lua_tointeger(L, -1), input,  RN_PIN_INPUT);
+      RN_Id from_pin = rn_node_get_pin_id(gd, (RN_Id)lua_tointeger(L, -2), output, RN_PIN_DIR_OUTPUT);
+      RN_Id to_pin   = rn_node_get_pin_id(gd, (RN_Id)lua_tointeger(L, -1), input,  RN_PIN_DIR_INPUT);
       if (from_pin == RN_NO_ID) luaL_error(L, "link %d: '%s' has no output '%s'", i, from, output);
       if (to_pin   == RN_NO_ID) luaL_error(L, "link %d: '%s' has no input '%s'",  i, to,   input);
       if (rn_graph_add_link(gd, from_pin, to_pin) == RN_NO_ID) luaL_error(L, "link %d: '%s' can't be linked to '%s'", i, output, input);
@@ -517,7 +517,7 @@ static void rn_lua_new_example(lua_State *L, RN_GraphData *gd, RN_Pool *pool, in
 // >>>
 
 // run <<<
-static int rn_lua_missing_name(lua_State *L) // <<<
+static int rn_lua_check_name(lua_State *L) // <<<
 {
    // inputs without a link are also not in the table, these are nil
    lua_pushvalue(L, 2);
@@ -537,14 +537,14 @@ static void rn_lua_push_node(lua_State *L, RN_Run *run, RN_LuaType *type) // <<<
       RN_LuaItem *item = &type->items[i];
       switch (item->kind)
       {
-         case RN_LUA_INPUT:
+         case RN_LUA_KIND_INPUT:
          {
             RN_LuaValue *value = rn_run_get_input(run, item->name);
             if (value) lua_rawgeti(L, LUA_REGISTRYINDEX, value->ref); else lua_pushnil(L);
             break;
          }
 
-         case RN_LUA_NUMBER:
+         case RN_LUA_KIND_NUMBER:
          {
             float number = rn_run_get_number(run, item->name);
             char  text[32];
@@ -559,18 +559,18 @@ static void rn_lua_push_node(lua_State *L, RN_Run *run, RN_LuaType *type) // <<<
             break;
          }
 
-         case RN_LUA_BOOL:
+         case RN_LUA_KIND_BOOL:
             lua_pushboolean(L, rn_run_get_bool(run, item->name));
             break;
 
-         case RN_LUA_SELECT:
+         case RN_LUA_KIND_SELECT:
          {
             int option = rn_run_get_select(run, item->name);
             if ((option >= 0) && (option < item->option_count)) lua_pushstring(L, item->options[option]); else lua_pushnil(L);
             break;
          }
 
-         case RN_LUA_TEXT:
+         case RN_LUA_KIND_TEXT:
             lua_pushstring(L, rn_run_get_text(run, item->name));
             break;
 
@@ -591,7 +591,7 @@ static bool rn_lua_check_result(lua_State *L, RN_Run *run, int status) // <<<
    if (!is_error) return true;
 
    const char *message = lua_tostring(L, -1);
-   return rn_run_error(run, message ? message : "Error without a message");
+   return rn_run_set_error(run, message ? message : "Error without a message");
 } // >>>
 
 static bool rn_lua_set_display(lua_State *L, RN_Run *run, RN_LuaItem *item) // <<<
@@ -601,7 +601,7 @@ static bool rn_lua_set_display(lua_State *L, RN_Run *run, RN_LuaItem *item) // <
 
    if (!item->is_image)
    {
-      if ((kind != LUA_TSTRING) && (kind != LUA_TNUMBER)) return rn_run_error(run, TextFormat("%s has to be a text, not %s", item->name, lua_typename(L, kind)));
+      if ((kind != LUA_TSTRING) && (kind != LUA_TNUMBER)) return rn_run_set_error(run, TextFormat("%s has to be a text, not %s", item->name, lua_typename(L, kind)));
       lua_pushvalue(L, -1); // lua_tostring changes a number
       bool is_ok = rn_run_set_text(run, item->name, lua_tostring(L, -1));
       lua_pop(L, 1);
@@ -613,7 +613,7 @@ static bool rn_lua_set_display(lua_State *L, RN_Run *run, RN_LuaItem *item) // <
    {
       {"\x89PNG", 4, ".png"}, {"\xFF\xD8", 2, ".jpg"}, {"GIF8", 4, ".gif"}, {"BM", 2, ".bmp"}, {"qoif", 4, ".qoi"}
    };
-   if (kind != LUA_TSTRING) return rn_run_error(run, TextFormat("%s has to be the content of an image file, not %s", item->name, lua_typename(L, kind)));
+   if (kind != LUA_TSTRING) return rn_run_set_error(run, TextFormat("%s has to be the content of an image file, not %s", item->name, lua_typename(L, kind)));
 
    size_t      size = 0;
    const char *data = lua_tolstring(L, -1, &size);
@@ -624,7 +624,7 @@ static bool rn_lua_set_display(lua_State *L, RN_Run *run, RN_LuaItem *item) // <
       Image image = LoadImageFromMemory(formats[i].type, (const unsigned char *)data, (int)size);
       if (image.data) return rn_run_set_image(run, item->name, image);
    }
-   return rn_run_error(run, TextFormat("%s can't be shown, it has to be the content of an image file, best is PNG", item->name));
+   return rn_run_set_error(run, TextFormat("%s can't be shown, it has to be the content of an image file, best is PNG", item->name));
 } // >>>
 
 static bool rn_lua_set_result(lua_State *L, RN_Run *run, RN_LuaType *type) // <<<
@@ -636,20 +636,20 @@ static bool rn_lua_set_result(lua_State *L, RN_Run *run, RN_LuaType *type) // <<
    for (int i = 0; i < type->item_count; i++)
    {
       RN_LuaItem *item = &type->items[i];
-      if (((item->kind != RN_LUA_OUTPUT) && (item->kind != RN_LUA_DISPLAY)) || (strcmp(item->name, name) != 0)) continue;
+      if (((item->kind != RN_LUA_KIND_OUTPUT) && (item->kind != RN_LUA_KIND_DISPLAY)) || (strcmp(item->name, name) != 0)) continue;
 
-      if (item->kind == RN_LUA_DISPLAY) return rn_lua_set_display(L, run, item);
+      if (item->kind == RN_LUA_KIND_DISPLAY) return rn_lua_set_display(L, run, item);
 
-      if ((item->pin_type == RN_PIN_NUMBER) && (kind != LUA_TNUMBER)) return rn_run_error(run, TextFormat("%s has to be a number, not %s", name, lua_typename(L, kind)));
-      if ((item->pin_type == RN_PIN_TEXT)   && (kind != LUA_TSTRING)) return rn_run_error(run, TextFormat("%s has to be a text, not %s",   name, lua_typename(L, kind)));
+      if ((item->pin_type == RN_PIN_NUMBER) && (kind != LUA_TNUMBER)) return rn_run_set_error(run, TextFormat("%s has to be a number, not %s", name, lua_typename(L, kind)));
+      if ((item->pin_type == RN_PIN_TEXT)   && (kind != LUA_TSTRING)) return rn_run_set_error(run, TextFormat("%s has to be a text, not %s",   name, lua_typename(L, kind)));
 
       RN_LuaValue *value = malloc(sizeof(RN_LuaValue));
-      if (!value) return rn_run_error(run, "No memory left");
+      if (!value) return rn_run_set_error(run, "No memory left");
       lua_pushvalue(L, -1);
       value->ref = luaL_ref(L, LUA_REGISTRYINDEX);
       return rn_run_set_output(run, name, value);
    }
-   return rn_run_error(run, TextFormat("The action returns \"%s\", but there is no output or display with this name", name));
+   return rn_run_set_error(run, TextFormat("The action returns \"%s\", but there is no output or display with this name", name));
 } // >>>
 
 static void rn_lua_free_value(void *value) // <<<
@@ -676,13 +676,13 @@ static bool rn_lua_set_results(lua_State *L, RN_Run *run, RN_LuaType *type) // <
    }
    else if (!lua_isnil(L, -1))
    {
-      is_ok = rn_run_error(run, TextFormat("The action has to return a table, not %s", luaL_typename(L, -1)));
+      is_ok = rn_run_set_error(run, TextFormat("The action has to return a table, not %s", luaL_typename(L, -1)));
    }
    else
    {
       for (int i = 0; is_ok && (i < type->item_count); i++)
       {
-         if (type->items[i].kind == RN_LUA_OUTPUT) is_ok = rn_run_error(run, "The action returns nothing, but the node has an output");
+         if (type->items[i].kind == RN_LUA_KIND_OUTPUT) is_ok = rn_run_set_error(run, "The action returns nothing, but the node has an output");
       }
    }
    return is_ok;
@@ -724,7 +724,7 @@ static bool rn_lua_continue(lua_State *thread, int ref, RN_Run *run, int arg_cou
       {
          return rn_lua_start_program(thread, ref, run);
       }
-      is_ok = rn_run_error(run, "The action can't use coroutine.yield");
+      is_ok = rn_run_set_error(run, "The action can't use coroutine.yield");
    }
    else
    {
@@ -781,7 +781,7 @@ static bool rn_lua_action(RN_Run *run) // <<<
 {
    lua_State  *L    = rn_lua.L;
    RN_LuaType *type = rn_run_get_userdata(run);
-   if (!lua_checkstack(L, 20)) return rn_run_error(run, "Lua has no memory left");
+   if (!lua_checkstack(L, 20)) return rn_run_set_error(run, "Lua has no memory left");
 
    lua_State *thread = lua_newthread(L);
    int        ref    = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -789,7 +789,7 @@ static bool rn_lua_action(RN_Run *run) // <<<
    rn_lua.can_execute = true;
    for (int i = 0; i < type->item_count; i++)
    {
-      if (type->items[i].kind == RN_LUA_OUTPUT) rn_lua.can_execute = false;
+      if (type->items[i].kind == RN_LUA_KIND_OUTPUT) rn_lua.can_execute = false;
    }
 
    rn_lua_push_kept(thread, type->action);
@@ -801,7 +801,7 @@ static bool rn_lua_preview(RN_Run *run) // <<<
 {
    lua_State  *L    = rn_lua.L;
    RN_LuaType *type = rn_run_get_userdata(run);
-   if (!lua_checkstack(L, 20)) return rn_run_error(run, "Lua has no memory left");
+   if (!lua_checkstack(L, 20)) return rn_run_set_error(run, "Lua has no memory left");
 
    int top = lua_gettop(L);
    rn_lua_push_kept(L, type->preview);
@@ -819,10 +819,10 @@ static bool rn_lua_preview(RN_Run *run) // <<<
       for (int i = 0; i < type->item_count; i++)
       {
          RN_LuaItem *item = &type->items[i];
-         if ((item->kind != RN_LUA_DISPLAY) || (strcmp(item->name, type->preview_name) != 0)) continue;
+         if ((item->kind != RN_LUA_KIND_DISPLAY) || (strcmp(item->name, type->preview_name) != 0)) continue;
          if (!lua_isnil(L, -1))    is_ok = rn_lua_set_display(L, run, item);
          else if (!item->is_image) is_ok = rn_run_set_text(run, item->name, "");
-         else                      is_ok = rn_run_error(run, item->name); // an empty image isn't possible
+         else                      is_ok = rn_run_set_error(run, item->name); // an empty image isn't possible
       }
    }
    lua_settop(L, top);
@@ -885,7 +885,7 @@ static int rn_lua_execute_continue(lua_State *L, int status, lua_KContext contex
    return 1;
 } // >>>
 
-static int rn_lua_command_text(lua_State *L) // <<<
+static int rn_lua_get_command_text(lua_State *L) // <<<
 {
    rn_lua_check_args(L, 1);
    CMD_Args *args    = rn_lua_new_args(L, 1);
@@ -904,7 +904,7 @@ static int rn_lua_command_text(lua_State *L) // <<<
 // >>>
 
 // window <<<
-static int rn_lua_protected_types(lua_State *L) // <<<
+static int rn_lua_do_add_types(lua_State *L) // <<<
 {
    RN_Pool *pool = lua_touserdata(L, 1);
 
@@ -923,7 +923,7 @@ static int rn_lua_protected_types(lua_State *L) // <<<
    return 0;
 } // >>>
 
-static int rn_lua_protected_example(lua_State *L) // <<<
+static int rn_lua_do_add_example(lua_State *L) // <<<
 {
    rn_lua_new_example(L, lua_touserdata(L, 1), lua_touserdata(L, 2), 3);
    return 0;
@@ -933,7 +933,7 @@ static void rn_lua_add_types(RN_Pool *pool) // <<<
 {
    // everything was checked before, but an error must not jump over the functions of the window
    lua_State *L = rn_lua.L;
-   lua_pushcfunction(L, rn_lua_protected_types);
+   lua_pushcfunction(L, rn_lua_do_add_types);
    lua_pushlightuserdata(L, pool);
    if (lua_pcall(L, 1, 0, 0) != LUA_OK)
    {
@@ -945,7 +945,7 @@ static void rn_lua_add_types(RN_Pool *pool) // <<<
 static void rn_lua_add_example(RN_GraphData *gd, RN_Pool *pool) // <<<
 {
    lua_State *L = rn_lua.L;
-   lua_pushcfunction(L, rn_lua_protected_example);
+   lua_pushcfunction(L, rn_lua_do_add_example);
    lua_pushlightuserdata(L, gd);
    lua_pushlightuserdata(L, pool);
    lua_pushvalue(L, rn_lua.example);
@@ -1012,7 +1012,7 @@ static int rn_lua_run(lua_State *L) // <<<
 
    // find mistakes in the example before the window opens
    RN_GraphData *gd = rn_graph_new();
-   lua_pushcfunction(L, rn_lua_protected_example);
+   lua_pushcfunction(L, rn_lua_do_add_example);
    lua_pushlightuserdata(L, gd);
    lua_pushlightuserdata(L, rn_lua.check_pool);
    lua_pushvalue(L, 1);
@@ -1055,11 +1055,11 @@ LUALIB_API int luaopen_raynode(lua_State *L) // <<<
 {
    static const luaL_Reg functions[] =
    {
-      {"add_pin_type", rn_lua_add_pin_type},
-      {"add_type",     rn_lua_add_type},
-      {"command_text", rn_lua_command_text},
-      {"execute",      rn_lua_execute},
-      {"run",          rn_lua_run},
+      {"add_pin_type",     rn_lua_add_pin_type},
+      {"add_type",         rn_lua_add_type},
+      {"execute",          rn_lua_execute},
+      {"get_command_text", rn_lua_get_command_text},
+      {"run",              rn_lua_run},
       {NULL, NULL}
    };
 

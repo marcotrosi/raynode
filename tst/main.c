@@ -36,15 +36,15 @@ static bool math_action(RN_Run *run)
 {
    float *a = rn_run_get_input(run, "A");
    float *b = rn_run_get_input(run, "B");
-   if (!a) return rn_run_error(run, "A is not connected");
-   if (!b) return rn_run_error(run, "B is not connected");
+   if (!a) return rn_run_set_error(run, "A is not connected");
+   if (!b) return rn_run_set_error(run, "B is not connected");
 
    switch (rn_run_get_select(run, "Operation"))
    {
       case 0:  return set_number(run, "Number", *a + *b);
       case 1:  return set_number(run, "Number", *a - *b);
       case 2:  return set_number(run, "Number", *a * *b);
-      default: return (*b == 0.0f) ? rn_run_error(run, "Division by zero") : set_number(run, "Number", *a / *b);
+      default: return (*b == 0.0f) ? rn_run_set_error(run, "Division by zero") : set_number(run, "Number", *a / *b);
    }
 }
 
@@ -57,9 +57,9 @@ static bool repeat_action(RN_Run *run)
 {
    char  *text  = rn_run_get_input(run, "Text");
    float *count = rn_run_get_input(run, "Count");
-   if (!text)  return rn_run_error(run, "Text is not connected");
-   if (!count) return rn_run_error(run, "Count is not connected");
-   if ((*count < 0.0f) || (*count > 100.0f)) return rn_run_error(run, "Count has to be between 0 and 100");
+   if (!text)  return rn_run_set_error(run, "Text is not connected");
+   if (!count) return rn_run_set_error(run, "Count is not connected");
+   if ((*count < 0.0f) || (*count > 100.0f)) return rn_run_set_error(run, "Count has to be between 0 and 100");
 
    char *result = calloc((strlen(text) * (int)*count) + 1, 1);
    for (int i = 0; i < (int)*count; i++)
@@ -73,13 +73,13 @@ static bool repeat_action(RN_Run *run)
 static bool show_number_preview(RN_Run *run)
 {
    float *number = rn_run_get_input(run, "Number");
-   return number ? rn_run_set_text(run, "Result", TextFormat("%g", *number)) : rn_run_error(run, "Number is not connected");
+   return number ? rn_run_set_text(run, "Result", TextFormat("%g", *number)) : rn_run_set_error(run, "Number is not connected");
 }
 
 static bool show_text_preview(RN_Run *run)
 {
    char *text = rn_run_get_input(run, "Text");
-   return text ? rn_run_set_text(run, "Result", text) : rn_run_error(run, "Text is not connected");
+   return text ? rn_run_set_text(run, "Result", text) : rn_run_set_error(run, "Text is not connected");
 }
 
 // shown after a run
@@ -93,7 +93,7 @@ static bool picture_action(RN_Run *run)
 static bool wait_done(RN_Run *run, const RN_CommandResult *result, void *userdata)
 {
    (void)userdata;
-   if (!result->is_ok) return rn_run_error(run, (result->error[0] != 0) ? result->error : "The command failed");
+   if (!result->is_ok) return rn_run_set_error(run, (result->error[0] != 0) ? result->error : "The command failed");
    return rn_run_set_text(run, "Result", (const char *)result->output);
 }
 
@@ -119,42 +119,42 @@ static void add_types(RN_Pool *pool)
    // nodes that calculate something <<<
    RN_Id number = rn_pool_add_type(pool, "Number", NULL, "Value");
    rn_type_set_color       (pool, number, RN_COLOR_BLUE);
-   rn_type_add_pin         (pool, number, "Number", RN_PIN_OUTPUT, RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, number, "Number", RN_PIN_DIR_OUTPUT, RN_PIN_NUMBER);
    rn_type_add_param_number(pool, number, "Value", 3.0f, -1000.0f, 1000.0f, 0.5f);
    rn_type_set_action      (pool, number, number_action, NULL);
 
    RN_Id math = rn_pool_add_type(pool, "Math", NULL, "Value");
    rn_type_set_color       (pool, math, RN_COLOR_BLUE);
-   rn_type_add_pin         (pool, math, "A",      RN_PIN_INPUT,  RN_PIN_NUMBER);
-   rn_type_add_pin         (pool, math, "Number", RN_PIN_OUTPUT, RN_PIN_NUMBER);
-   rn_type_add_pin         (pool, math, "B",      RN_PIN_INPUT,  RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, math, "A",      RN_PIN_DIR_INPUT,  RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, math, "Number", RN_PIN_DIR_OUTPUT, RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, math, "B",      RN_PIN_DIR_INPUT,  RN_PIN_NUMBER);
    rn_type_add_param_select(pool, math, "Operation", operations, 4, 0);
    rn_type_set_action      (pool, math, math_action, NULL);
 
    RN_Id text = rn_pool_add_type(pool, "Text", NULL, "Value");
    rn_type_set_color       (pool, text, RN_COLOR_BLUE);
-   rn_type_add_pin         (pool, text, "Text", RN_PIN_OUTPUT, RN_PIN_TEXT);
+   rn_type_add_pin         (pool, text, "Text", RN_PIN_DIR_OUTPUT, RN_PIN_TEXT);
    rn_type_add_param_text  (pool, text, "Value", "Hello ");
    rn_type_set_action      (pool, text, text_action, NULL);
 
    RN_Id repeat = rn_pool_add_type(pool, "Repeat", "Repeat Text", "Value");
    rn_type_set_color       (pool, repeat, RN_COLOR_BLUE);
-   rn_type_add_pin         (pool, repeat, "Text",  RN_PIN_INPUT,  RN_PIN_TEXT);
-   rn_type_add_pin         (pool, repeat, "Text",  RN_PIN_OUTPUT, RN_PIN_TEXT);
-   rn_type_add_pin         (pool, repeat, "Count", RN_PIN_INPUT,  RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, repeat, "Text",  RN_PIN_DIR_INPUT,  RN_PIN_TEXT);
+   rn_type_add_pin         (pool, repeat, "Text",  RN_PIN_DIR_OUTPUT, RN_PIN_TEXT);
+   rn_type_add_pin         (pool, repeat, "Count", RN_PIN_DIR_INPUT,  RN_PIN_NUMBER);
    rn_type_set_action      (pool, repeat, repeat_action, NULL);
    // >>>
 
    // nodes that show something <<<
    RN_Id show_number = rn_pool_add_type(pool, "ShowNumber", "Show Number", "Show");
    rn_type_set_color         (pool, show_number, RN_COLOR_GREEN);
-   rn_type_add_pin          (pool, show_number, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
+   rn_type_add_pin          (pool, show_number, "Number", RN_PIN_DIR_INPUT, RN_PIN_NUMBER);
    rn_type_add_display_text (pool, show_number, "Result", 140.0f, 1);
    rn_type_set_preview      (pool, show_number, "Result", show_number_preview);
 
    RN_Id show_text = rn_pool_add_type(pool, "ShowText", "Show Text", "Show");
    rn_type_set_color         (pool, show_text, RN_COLOR_GREEN);
-   rn_type_add_pin          (pool, show_text, "Text", RN_PIN_INPUT, RN_PIN_TEXT);
+   rn_type_add_pin          (pool, show_text, "Text", RN_PIN_DIR_INPUT, RN_PIN_TEXT);
    rn_type_add_display_text (pool, show_text, "Result", 200.0f, 4);
    rn_type_set_preview      (pool, show_text, "Result", show_text_preview);
 
@@ -176,23 +176,23 @@ static void add_types(RN_Pool *pool)
    RN_PinType mask = rn_pool_add_pin_type(pool, "mask", RN_COLOR_PINK);
 
    RN_Id types = rn_pool_add_type(pool, "Types", "Pin Types", "Layout");
-   rn_type_add_pin         (pool, types, "Any",    RN_PIN_INPUT, RN_PIN_ANY);
-   rn_type_add_pin         (pool, types, "Image",  RN_PIN_INPUT, RN_PIN_IMAGE);
-   rn_type_add_pin         (pool, types, "Audio",  RN_PIN_INPUT, RN_PIN_AUDIO);
-   rn_type_add_pin         (pool, types, "Video",  RN_PIN_INPUT, RN_PIN_VIDEO);
-   rn_type_add_pin         (pool, types, "Text",   RN_PIN_INPUT, RN_PIN_TEXT);
-   rn_type_add_pin         (pool, types, "Number", RN_PIN_INPUT, RN_PIN_NUMBER);
-   rn_type_add_pin         (pool, types, "Mask",   RN_PIN_INPUT, mask);
+   rn_type_add_pin         (pool, types, "Any",    RN_PIN_DIR_INPUT, RN_PIN_ANY);
+   rn_type_add_pin         (pool, types, "Image",  RN_PIN_DIR_INPUT, RN_PIN_IMAGE);
+   rn_type_add_pin         (pool, types, "Audio",  RN_PIN_DIR_INPUT, RN_PIN_AUDIO);
+   rn_type_add_pin         (pool, types, "Video",  RN_PIN_DIR_INPUT, RN_PIN_VIDEO);
+   rn_type_add_pin         (pool, types, "Text",   RN_PIN_DIR_INPUT, RN_PIN_TEXT);
+   rn_type_add_pin         (pool, types, "Number", RN_PIN_DIR_INPUT, RN_PIN_NUMBER);
+   rn_type_add_pin         (pool, types, "Mask",   RN_PIN_DIR_INPUT, mask);
 
    RN_Id mix = rn_pool_add_type(pool, "Mix", NULL, "Layout");
-   rn_type_add_pin         (pool, mix, "Background Video", RN_PIN_INPUT,  RN_PIN_VIDEO);
-   rn_type_add_pin         (pool, mix, "Combined Result",  RN_PIN_OUTPUT, RN_PIN_VIDEO);
+   rn_type_add_pin         (pool, mix, "Background Video", RN_PIN_DIR_INPUT,  RN_PIN_VIDEO);
+   rn_type_add_pin         (pool, mix, "Combined Result",  RN_PIN_DIR_OUTPUT, RN_PIN_VIDEO);
    rn_type_add_param_number(pool, mix, "Opacity", 0.5f, 0.0f, 1.0f, 0.01f);
    rn_type_add_param_number(pool, mix, "Pan", -30.0f, -100.0f, 100.0f, 1.0f);
    rn_type_add_param_bool  (pool, mix, "Mute", true);
    rn_type_add_param_select(pool, mix, "Blend", blends, 5, 1);
    rn_type_add_param_text  (pool, mix, "Note", "a text that is too long for the box");
-   rn_type_add_pin         (pool, mix, "Mask", RN_PIN_INPUT, mask); // a pin below the parameters
+   rn_type_add_pin         (pool, mix, "Mask", RN_PIN_DIR_INPUT, mask); // a pin below the parameters
 
    (void)rn_pool_add_type(pool, "Empty", NULL, "Layout");
    // >>>
@@ -203,7 +203,7 @@ static void add_types(RN_Pool *pool)
    {
       RN_Id color = rn_pool_add_type(pool, colors[i], NULL, "Colors");
       rn_type_set_color(pool, color, i);
-      rn_type_add_pin  (pool, color, "Pin", RN_PIN_INPUT, rn_pool_add_pin_type(pool, colors[i], i));
+      rn_type_add_pin  (pool, color, "Pin", RN_PIN_DIR_INPUT, rn_pool_add_pin_type(pool, colors[i], i));
    }
    // >>>
 }

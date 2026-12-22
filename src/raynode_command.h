@@ -15,7 +15,7 @@ typedef struct
 {
    CMD_Arg *args;
    int      arg_count;
-   bool     next_break;
+   bool     has_break_after;
 } CMD_Args;
 
 extern CMD_Args * cmd_args_new(void);
